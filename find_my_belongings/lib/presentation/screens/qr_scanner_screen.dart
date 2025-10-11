@@ -1,8 +1,16 @@
 // lib/presentation/screens/qr_scanner_screen.dart
 import 'package:flutter/material.dart';
 import '../../core/logger.dart';
+import 'package:flutter/material.dart';
+import 'package:find_my_belongings/presentation/screens/what_did_you_find_screen.dart';
+import '../../core/theme/qr_scanner_colors.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
+import '../../data/services/fmb_api.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/services.dart';
-import 'package:find_my_belongings/presentation/screens/chat_screen.dart';
+
+
+MobileScannerController cameraController = MobileScannerController();
 
 class QRScannerScreen extends StatefulWidget {
   const QRScannerScreen({super.key});
@@ -15,29 +23,115 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
   bool _showResultCard = false;
   bool _isScanning = false;
 
-  // Mock scanned item data
+  // Scanned item data
   final Map<String, dynamic> _scannedItem = {
-    'ownerName': 'Alex Johnson',
-    'ownerEmail': 'alex.johnson@college.edu',
-    'itemName': 'Water Bottle',
-    'itemId': 'WB-2025-1234',
-    'lastSeen': 'Sports Complex - Oct 6, 2025',
+    'ownerName': 'Unknown',
+    'ownerEmail': 'Unknown',
+    'department': 'Unknown',
+    'userId': 'Unknown',
     'ownerPhoto': null,
   };
 
-  void _simulateScan() {
+  @override
+  void initState() {
+    super.initState();
+    _loadLastScannedUser();
+  }
+
+  Future<void> _loadLastScannedUser() async {
+    final prefs = await SharedPreferences.getInstance();
+
+    setState(() {
+      _scannedItem['ownerName'] = prefs.getString('scanned_ownerName') ?? 'Unknown';
+      _scannedItem['ownerEmail'] = prefs.getString('scanned_ownerEmail') ?? 'Unknown';
+      _scannedItem['department'] = prefs.getString('scanned_department') ?? 'Unknown';
+      _scannedItem['userId'] = prefs.getString('scanned_userId') ?? 'Unknown';
+      _scannedItem['ownerPhoto'] = prefs.getString('scanned_ownerPhoto');
+    });
+  }
+
+  String? _lastScannedCode;
+
+  void _startScanning() async {
     setState(() {
       _isScanning = true;
     });
+    _lastScannedCode = null;
 
-    AppLogger.i('Simulating QR scan', tag: 'QRScannerScreen');
+    final scannedItem = await Navigator.push<Map<String, dynamic>>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: AppBar(
+            title: const Text('Scan QR Code'),
+            backgroundColor: QRScannerColors.appBarBackground,
+            foregroundColor: QRScannerColors.appBarTitle,
+          ),
+          body: MobileScanner(
+            controller: cameraController,
+            onDetect: (capture) async {
+              if (capture.barcodes.isEmpty) return;
 
-    // Simulate scanning delay
-    Future.delayed(const Duration(seconds: 2), () {
+              final code = capture.barcodes.first.rawValue;
+              if (code == null || code == _lastScannedCode) return;
+
+              cameraController.stop();
+              _lastScannedCode = code;
+
+              try {
+                if (code.startsWith('FMB_USER_')) {
+                  final itemId = code.replaceFirst('FMB_USER_', '');
+                  final fetchedItem = await FmbApi(baseUrl: "http://10.101.221.152:8000")
+                      .fetchItemDetails(itemId);
+
+                  if (fetchedItem != null) {
+                    Navigator.pop(context, fetchedItem);
+                  } else {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Item not found'),
+                        backgroundColor: Colors.redAccent,
+                      ),
+                    );
+                    cameraController.start();
+                  }
+                } else {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Invalid QR Code!'),
+                      backgroundColor: Colors.redAccent,
+                    ),
+                  );
+                  cameraController.start();
+                }
+              } catch (e) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Failed to fetch item details.'),
+                    backgroundColor: Colors.redAccent,
+                  ),
+                );
+                cameraController.start();
+              }
+            },
+          ),
+        ),
+      ),
+    );
+
+    if (scannedItem != null) {
       setState(() {
-        _isScanning = false;
+        _scannedItem['ownerName'] = scannedItem['ownerName'] ?? 'Unknown';
+        _scannedItem['ownerEmail'] = scannedItem['ownerEmail'] ?? 'Unknown';
+        _scannedItem['department'] = scannedItem['department'] ?? 'Unknown';
+        _scannedItem['userId'] = scannedItem['userId'] ?? 'Unknown';
+        _scannedItem['ownerPhoto'] = scannedItem['ownerPhoto'];
         _showResultCard = true;
       });
+    }
+
+    setState(() {
+      _isScanning = false;
     });
   }
 
@@ -46,25 +140,55 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
       _showResultCard = false;
     });
   }
+void _contactOwner() async {
+  AppLogger.i('Redirecting to WhatDidYouFind screen', tag: 'QRScannerScreen');
 
-  void _contactOwner() {
-    AppLogger.i('Contacting owner: ${_scannedItem['ownerName']}', tag: 'QRScannerScreen');
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => ChatScreen(
-          item: _scannedItem,
-          otherUser: {
-            'name': _scannedItem['ownerName'],
-            'contact': _scannedItem['ownerEmail'],
-          },
-        ),
+  final prefs = await SharedPreferences.getInstance();
+  final loggedUserName = prefs.getString('user_name') ?? 'Unknown';
+  final loggedUserEmail = prefs.getString('user_email') ?? 'Unknown';
+  final loggedUserId = prefs.getString('user_id') ?? 'unknown_user_${DateTime.now().millisecondsSinceEpoch}';
+
+  // Debug: print logged-in user info
+  print('Logged-in User Info:');
+  print('Name: $loggedUserName');
+  print('Email: $loggedUserEmail');
+  print('User ID: $loggedUserId');
+  AppLogger.i('Logged-in User Info -> Name: $loggedUserName, Email: $loggedUserEmail, UserId: $loggedUserId', tag: 'QRScannerScreen');
+
+  // Ensure scanned item has userId
+  final scannedUserId = _scannedItem['userId'] ?? 'unknown_scanned_${DateTime.now().millisecondsSinceEpoch}';
+
+  // Debug: print scanned owner info
+  print('Scanned Owner Info:');
+  print('Name: ${_scannedItem['ownerName']}');
+  print('Email: ${_scannedItem['ownerEmail']}');
+  print('Department: ${_scannedItem['department']}');
+  print('User ID: $scannedUserId');
+  AppLogger.i('Scanned Owner Info -> Name: ${_scannedItem['ownerName']}, Email: ${_scannedItem['ownerEmail']}, Department: ${_scannedItem['department']}, UserId: $scannedUserId', tag: 'QRScannerScreen');
+
+  Navigator.push(
+    context,
+    MaterialPageRoute(
+      builder: (_) => WhatDidYouFindScreen(
+        scannedOwner: {
+          'ownerName': _scannedItem['ownerName'],
+          'ownerEmail': _scannedItem['ownerEmail'],
+          'userId': scannedUserId,
+          'department': _scannedItem['department'],
+        },
+        loggedUser: {
+          'userName': loggedUserName,
+          'userEmail': loggedUserEmail,
+          'userId': loggedUserId,
+          'department': prefs.getString('user_department') ?? 'Unknown Department',
+        },
       ),
-    );
-  }
+    ),
+  );
+}
 
   void _markAsFound() {
-    AppLogger.i('Marking item as found: ${_scannedItem['itemName']}', tag: 'QRScannerScreen');
+    AppLogger.i('Marking item as found', tag: 'QRScannerScreen');
     setState(() {
       _showResultCard = false;
     });
@@ -72,7 +196,7 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: const Text('Item marked as found!'),
-        backgroundColor: Colors.green,
+        backgroundColor: QRScannerColors.successSnackBar,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
@@ -82,44 +206,40 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: QRScannerColors.background,
       appBar: AppBar(
         title: const Text(
           'Scan QR Code',
           style: TextStyle(
             fontSize: 17,
             fontWeight: FontWeight.w600,
-            color: Colors.black87,
+            color: QRScannerColors.appBarTitle,
           ),
         ),
-        backgroundColor: Colors.white,
-        foregroundColor: Colors.black87,
+        backgroundColor: QRScannerColors.appBarBackground,
+        foregroundColor: QRScannerColors.appBarTitle,
         elevation: 0,
         systemOverlayStyle: SystemUiOverlayStyle.dark,
         centerTitle: true,
       ),
       body: Stack(
         children: [
-          // Background
           Container(
             width: double.infinity,
             height: double.infinity,
-            color: const Color(0xFFF8F9FA),
+            color: QRScannerColors.surface,
           ),
 
-          // Main Content - Centered
           Center(
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 const Spacer(flex: 2),
                 
-                // Scanner Frame
                 _buildScannerFrame(),
                 
                 const Spacer(flex: 1),
                 
-                // Instructions
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 40),
                   child: Text(
@@ -127,7 +247,7 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w400,
-                      color: Colors.grey[600],
+                      color: QRScannerColors.bodyText,
                       height: 1.4,
                     ),
                     textAlign: TextAlign.center,
@@ -136,19 +256,17 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                 
                 const SizedBox(height: 32),
                 
-                // Simulate Scan Button
                 _buildSimulateButton(),
                 
                 const Spacer(flex: 2),
                 
-                // Footer Note
                 Padding(
                   padding: const EdgeInsets.only(bottom: 40),
                   child: Text(
                     'Scan any Find My Belongings QR code',
                     style: TextStyle(
                       fontSize: 14,
-                      color: Colors.grey[500],
+                      color: QRScannerColors.footerText,
                     ),
                   ),
                 ),
@@ -156,7 +274,6 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
             ),
           ),
 
-          // Result Bottom Sheet
           if (_showResultCard) _buildResultCard(),
         ],
       ),
@@ -168,29 +285,26 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
       width: 260,
       height: 260,
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: QRScannerColors.scannerFrameBackground,
         borderRadius: BorderRadius.circular(20),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.08),
+            color: QRScannerColors.scannerFrameShadow,
             blurRadius: 16,
             offset: const Offset(0, 4),
           ),
         ],
         border: Border.all(
-          color: Colors.grey[200]!,
+          color: QRScannerColors.scannerFrameBorder,
           width: 1,
         ),
       ),
       child: Stack(
         children: [
-          // Scanner Corners
           _buildScannerCorners(),
           
-          // Scanning Animation
           if (_isScanning) _buildScanningAnimation(),
           
-          // Scanner Icon (when not scanning)
           if (!_isScanning)
             const Center(
               child: Column(
@@ -199,14 +313,14 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                   Icon(
                     Icons.qr_code_scanner_rounded,
                     size: 56,
-                    color: Color(0xFF6B7280),
+                    color: QRScannerColors.scannerIcon,
                   ),
                   SizedBox(height: 12),
                   Text(
                     'Ready to Scan',
                     style: TextStyle(
                       fontSize: 14,
-                      color: Color(0xFF6B7280),
+                      color: QRScannerColors.scannerText,
                       fontWeight: FontWeight.w500,
                     ),
                   ),
@@ -222,7 +336,6 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
     const cornerSize = 32.0;
     return Stack(
       children: [
-        // Top Left
         Positioned(
           top: 0,
           left: 0,
@@ -231,7 +344,6 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
             painter: _ScannerCornerPainter(corner: Corner.topLeft),
           ),
         ),
-        // Top Right
         Positioned(
           top: 0,
           right: 0,
@@ -240,7 +352,6 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
             painter: _ScannerCornerPainter(corner: Corner.topRight),
           ),
         ),
-        // Bottom Left
         Positioned(
           bottom: 0,
           left: 0,
@@ -249,7 +360,6 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
             painter: _ScannerCornerPainter(corner: Corner.bottomLeft),
           ),
         ),
-        // Bottom Right
         Positioned(
           bottom: 0,
           right: 0,
@@ -277,7 +387,7 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
               gradient: LinearGradient(
                 colors: [
                   Colors.transparent,
-                  const Color(0xFF2563EB),
+                  QRScannerColors.scannerAnimation,
                   Colors.transparent,
                 ],
                 stops: const [0.0, 0.5, 1.0],
@@ -298,221 +408,209 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
         borderRadius: BorderRadius.circular(14),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF2563EB).withOpacity(0.2),
+            color: QRScannerColors.primaryButtonShadow,
             blurRadius: 8,
             offset: const Offset(0, 2),
           ),
         ],
       ),
       child: Material(
-        color: const Color(0xFF2563EB),
+        color: QRScannerColors.primaryButton,
         borderRadius: BorderRadius.circular(14),
         child: InkWell(
-          onTap: _isScanning ? null : _simulateScan,
+          onTap: _startScanning,
           borderRadius: BorderRadius.circular(14),
-          child: Center(
-            child: _isScanning
-                ? SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-                    ),
-                  )
-                : const Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        Icons.qr_code_scanner_rounded,
-                        color: Colors.white,
-                        size: 20,
-                      ),
-                      SizedBox(width: 8),
-                      Text(
-                        'Simulate Scan',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w600,
-                          fontSize: 16,
-                        ),
-                      ),
-                    ],
+          child: const Center(
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  Icons.qr_code_scanner_rounded,
+                  color: Colors.white,
+                  size: 20,
+                ),
+                SizedBox(width: 8),
+                Text(
+                  'Scan QR',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 16,
                   ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
     );
   }
 
-Widget _buildResultCard() {
-  return Positioned(
-    bottom: 0,
-    left: 0,
-    right: 0,
-    child: AnimatedContainer(
-      duration: const Duration(milliseconds: 400),
-      curve: Curves.easeOut,
-      // Instead of fixed height, use MediaQuery to limit height
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.of(context).size.height * 0.7,
-      ),
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        boxShadow: [
-          BoxShadow(
-            color: Color(0x1A000000),
-            blurRadius: 24,
-            offset: Offset(0, -4),
-          ),
-        ],
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // Drag Handle
-              Center(
-                child: Container(
-                  width: 36,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFE5E7EB),
-                    borderRadius: BorderRadius.circular(2),
+  Widget _buildResultCard() {
+    return Positioned(
+      bottom: 0,
+      left: 0,
+      right: 0,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 400),
+        curve: Curves.easeOut,
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.of(context).size.height * 0.7,
+        ),
+        decoration: BoxDecoration(
+          color: QRScannerColors.resultCardBackground,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          boxShadow: [
+            BoxShadow(
+              color: QRScannerColors.resultCardShadow,
+              blurRadius: 24,
+              offset: const Offset(0, -4),
+            ),
+          ],
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: QRScannerColors.dragHandle,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 24),
+                const SizedBox(height: 24),
 
-              // Owner Info
-              Row(
-                children: [
-                  Container(
-                    width: 56,
-                    height: 56,
-                    decoration: const BoxDecoration(
-                      color: Color(0xFF2563EB),
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(
-                      Icons.person_rounded,
-                      color: Colors.white,
-                      size: 28,
-                    ),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _scannedItem['ownerName'],
-                          style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.black87,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          _scannedItem['ownerEmail'],
-                          style: const TextStyle(
-                            fontSize: 14,
-                            color: Color(0xFF6B7280),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 24),
-
-              // Item Info Card
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF9FAFB),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFE5E7EB)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                Row(
                   children: [
-                    const Text(
-                      'Item Details',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.black87,
+                    Container(
+                      width: 56,
+                      height: 56,
+                      decoration: BoxDecoration(
+                        color: QRScannerColors.ownerIconBackground,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        Icons.person_rounded,
+                        color: QRScannerColors.ownerIcon,
+                        size: 28,
                       ),
                     ),
-                    const SizedBox(height: 12),
-                    _buildInfoRow('Item', _scannedItem['itemName']),
-                    _buildInfoRow('ID', _scannedItem['itemId']),
-                    _buildInfoRow('Last Seen', _scannedItem['lastSeen']),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _scannedItem['ownerName'],
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w600,
+                              color: QRScannerColors.titleText,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            _scannedItem['ownerEmail'],
+                            style: const TextStyle(
+                              fontSize: 14,
+                              color: QRScannerColors.infoText,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
-              ),
-              const SizedBox(height: 24),
+                const SizedBox(height: 24),
 
-              // Action Buttons
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: _markAsFound,
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        side: const BorderSide(color: Color(0xFFE5E7EB)),
-                      ),
-                      child: const Text(
-                        'Mark Found',
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: QRScannerColors.infoCardBackground,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: QRScannerColors.infoCardBorder),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'User Details',
                         style: TextStyle(
-                          fontSize: 16,
+                          fontSize: 15,
                           fontWeight: FontWeight.w600,
-                          color: Color(0xFF374151),
+                          color: QRScannerColors.titleText,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      _buildInfoRow('Name', _scannedItem['ownerName']),
+                      _buildInfoRow('Email', _scannedItem['ownerEmail']),
+                      _buildInfoRow('Department', _scannedItem['department']),
+                      _buildInfoRow('User ID', _scannedItem['userId']),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 24),
+
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: _markAsFound,
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          side: BorderSide(color: QRScannerColors.secondaryButtonBorder),
+                        ),
+                        child: Text(
+                          'Mark Found',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: QRScannerColors.secondaryButtonText,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: FilledButton(
-                      onPressed: _contactOwner,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF2563EB),
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: _contactOwner,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: QRScannerColors.primaryButton,
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
                         ),
-                      ),
-                      child: const Text(
-                        'Message',
-                        style: TextStyle(
-                          fontSize: 16,
-                          color: Colors.white,
-                          fontWeight: FontWeight.w600,
+                        child: Text(
+                          'Message',
+                          style: TextStyle(
+                            fontSize: 16,
+                            color: QRScannerColors.primaryButtonText,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ],
-              ),
-            ],
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
-    ),
-  );
-}
+    );
+  }
 
   Widget _buildInfoRow(String label, String value) {
     return Padding(
@@ -527,7 +625,7 @@ Widget _buildResultCard() {
               style: const TextStyle(
                 fontSize: 14,
                 fontWeight: FontWeight.w500,
-                color: Color(0xFF6B7280),
+                color: QRScannerColors.infoText,
               ),
             ),
           ),
@@ -537,7 +635,7 @@ Widget _buildResultCard() {
               style: const TextStyle(
                 fontSize: 14,
                 fontWeight: FontWeight.w500,
-                color: Colors.black87,
+                color: QRScannerColors.valueText,
               ),
             ),
           ),
@@ -557,66 +655,65 @@ class _ScannerCornerPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = const Color(0xFF2563EB)
+      ..color = QRScannerColors.scannerCorners
       ..strokeWidth = 2.5
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round;
 
     const cornerLength = 16.0;
-switch (corner) {
-  case Corner.topLeft:
-    canvas.drawLine(
-      Offset(0, cornerLength),
-      const Offset(0, 0),
-      paint,
-    );
-    canvas.drawLine(
-      const Offset(0, 0),
-      Offset(cornerLength, 0),
-      paint,
-    );
-    break;
+    switch (corner) {
+      case Corner.topLeft:
+        canvas.drawLine(
+          Offset(0, cornerLength),
+          const Offset(0, 0),
+          paint,
+        );
+        canvas.drawLine(
+          const Offset(0, 0),
+          Offset(cornerLength, 0),
+          paint,
+        );
+        break;
 
-  case Corner.topRight:
-    canvas.drawLine(
-      Offset(size.width - cornerLength, 0),
-      Offset(size.width, 0),
-      paint,
-    );
-    canvas.drawLine(
-      Offset(size.width, 0),
-      Offset(size.width, cornerLength),
-      paint,
-    );
-    break;
+      case Corner.topRight:
+        canvas.drawLine(
+          Offset(size.width - cornerLength, 0),
+          Offset(size.width, 0),
+          paint,
+        );
+        canvas.drawLine(
+          Offset(size.width, 0),
+          Offset(size.width, cornerLength),
+          paint,
+        );
+        break;
 
-  case Corner.bottomLeft:
-    canvas.drawLine(
-      Offset(0, size.height - cornerLength),
-      Offset(0, size.height),
-      paint,
-    );
-    canvas.drawLine(
-      Offset(0, size.height),
-      Offset(cornerLength, size.height),
-      paint,
-    );
-    break;
+      case Corner.bottomLeft:
+        canvas.drawLine(
+          Offset(0, size.height - cornerLength),
+          Offset(0, size.height),
+          paint,
+        );
+        canvas.drawLine(
+          Offset(0, size.height),
+          Offset(cornerLength, size.height),
+          paint,
+        );
+        break;
 
-  case Corner.bottomRight:
-    canvas.drawLine(
-      Offset(size.width - cornerLength, size.height),
-      Offset(size.width, size.height),
-      paint,
-    );
-    canvas.drawLine(
-      Offset(size.width, size.height),
-      Offset(size.width, size.height - cornerLength),
-      paint,
-    );
-    break;
-}
-
+      case Corner.bottomRight:
+        canvas.drawLine(
+          Offset(size.width - cornerLength, size.height),
+          Offset(size.width, size.height),
+          paint,
+        );
+        canvas.drawLine(
+          Offset(size.width, size.height),
+          Offset(size.width, size.height - cornerLength),
+          paint,
+        );
+        break;
+    }
   }
 
   @override

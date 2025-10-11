@@ -1,21 +1,54 @@
+import eventlet
+eventlet.monkey_patch()
+
 from flask import Flask, request, jsonify
 from flask_jwt_extended import JWTManager, create_access_token, jwt_required, get_jwt_identity
-
 from werkzeug.security import generate_password_hash, check_password_hash
 from flask_cors import CORS
 from pymongo import MongoClient
+from flask_socketio import SocketIO, emit, join_room
+import qrcode
+import base64
+from io import BytesIO
+import uuid
+from datetime import datetime
 
 app = Flask(__name__)
 CORS(app)
-app.config['JWT_SECRET_KEY'] = 'super-secret-key'  # change in production
+app.config['JWT_SECRET_KEY'] = 'super-secret-key'  # Change in production
 jwt = JWTManager(app)
+socketio = SocketIO(
+    app,
+    cors_allowed_origins="*",
+    async_mode="eventlet",  # or "gevent" if you prefer
+    transports=["websocket"]  # <--- FORCE pure WebSocket (Flutter Web prefers this)
+)
 
-# Connect to MongoDB
-client = MongoClient("mongodb://localhost:27017/")  # default MongoDB port
-db = client["flask_auth_db"]  # database
-users_collection = db["users"]  # collection
+
+# -------------------------------
+# MongoDB Setup
+# -------------------------------
+client = MongoClient("mongodb://localhost:27017/")  # Default MongoDB port
+db = client["flask_auth_db"]  # Database
+users_collection = db["users"]
+items_collection = db["items"]  # NEW: Items collection
+messages_collection = db["messages"]
 
 
+# -------------------------------
+# Helper function to generate QR code
+# -------------------------------
+def generate_user_qr(user_custom_id):
+    qr_data = f"{user_custom_id}"
+    qr_img = qrcode.make(qr_data)
+    buffered = BytesIO()
+    qr_img.save(buffered, format="PNG")
+    qr_base64 = base64.b64encode(buffered.getvalue()).decode('utf-8')
+    return qr_base64
+
+# -------------------------------
+# User Signup
+# -------------------------------
 @app.route('/signup', methods=['POST'])
 def signup():
     data = request.get_json()
@@ -29,11 +62,10 @@ def signup():
     if users_collection.find_one({"email": email}):
         return jsonify({"msg": "User already exists"}), 400
 
-    # Hash password
     password_hash = generate_password_hash(password)
+    custom_id = f"FMB_USER_{uuid.uuid4().hex[:8]}"  # Unique human-readable ID
 
-    # Store user
-    users_collection.insert_one({
+    user_doc = {
         "email": email,
         "full_name": full_name,
         "password_hash": password_hash,
@@ -43,15 +75,29 @@ def signup():
         "department": data.get("department"),
         "organization": data.get("organization"),
         "address": data.get("address"),
-        "profile_image": data.get("profile_image")
-    })
+        "profile_image": data.get("profile_image"),
+        "custom_id": custom_id
+    }
 
-    # Automatically login after signup
+    inserted = users_collection.insert_one(user_doc)
+    qr_base64 = generate_user_qr(custom_id)
+
+    users_collection.update_one(
+        {"_id": inserted.inserted_id},
+        {"$set": {"qr_code": qr_base64}}
+    )
+
     access_token = create_access_token(identity=email)
+    return jsonify({
+        "msg": "Signup successful",
+        "token": access_token,
+        "qr_code": qr_base64,
+        "custom_id": custom_id
+    }), 201
 
-    return jsonify({"msg": "Signup successful", "token": access_token}), 201
-
-
+# -------------------------------
+# User Login
+# -------------------------------
 @app.route('/login', methods=['POST'])
 def login():
     data = request.get_json()
@@ -61,16 +107,32 @@ def login():
     if not email or not password:
         return jsonify({"msg": "Email and password required"}), 400
 
+    # Find user in MongoDB
     user = users_collection.find_one({"email": email})
     if not user or not check_password_hash(user['password_hash'], password):
         return jsonify({"msg": "Invalid credentials"}), 401
 
-    # Create JWT token
+    # Create JWT access token
     access_token = create_access_token(identity=email)
-    return jsonify({"token": access_token}), 200
 
+    # Get QR code and userId (custom_id)
+    qr_base64 = user.get('qr_code')
+    user_id = user.get('custom_id')
+    full_name = user.get('full_name')
+
+    # Return all relevant info
+    return jsonify({
+        "token": access_token,
+        "qr_code": qr_base64,
+        "userId": user_id,       # <-- Added userId
+        "full_name": full_name   # <-- Optional: name
+    }), 200
+
+# -------------------------------
+# Dashboard
+# -------------------------------
 @app.route('/dashboard', methods=['GET'])
-@jwt_required()   # require valid JWT from login
+@jwt_required()
 def dashboard():
     current_user_email = get_jwt_identity()
     user = users_collection.find_one({"email": current_user_email}, {"_id": 0, "password_hash": 0})
@@ -78,7 +140,7 @@ def dashboard():
     if not user:
         return jsonify({"msg": "User not found"}), 404
 
-    # Dummy placeholders (replace with DB queries later)
+    # Dummy placeholders for now
     lost_items = [
         {"id": "1", "title": "Bag near Library", "description": "Black backpack", "time": "2 hrs ago"},
         {"id": "2", "title": "Wallet", "description": "Brown leather wallet", "time": "Yesterday"},
@@ -92,6 +154,271 @@ def dashboard():
         "lostItems": lost_items,
         "notifications": notifications
     }), 200
-if __name__ == '__main__':
-    app.run(debug=True)
 
+# -------------------------------
+# Get Item by custom_id
+# -------------------------------
+@app.route('/get_item', methods=['GET'])
+def get_item():
+    custom_id = request.args.get('custom_id')
+    if not custom_id:
+        return jsonify({"msg": "custom_id is required"}), 400
+
+    # Normalize the ID to include prefix if missing
+    if not custom_id.startswith("FMB_USER_"):
+        custom_id = f"FMB_USER_{custom_id}"
+
+    user = users_collection.find_one({"custom_id": custom_id}, {"_id": 0})
+    if not user:
+        return jsonify({"msg": "User/item not found"}), 404
+
+    user_info = {
+        "ownerName": user.get("full_name", "Unknown"),
+        "ownerEmail": user.get("email", "Unknown"),
+        "department": user.get("department", "Unknown"),
+        "userId": user.get("custom_id"),
+        "ownerPhoto": user.get("ownerPhoto")
+    }
+
+    return jsonify(user_info), 200
+
+@app.route('/messages/send', methods=['POST'])
+@jwt_required()
+def send_message():
+    data = request.get_json()
+    
+    # Get sender info
+    sender_email = get_jwt_identity()
+    sender = users_collection.find_one({"email": sender_email})
+    if not sender:
+        return jsonify({"msg": "Sender not found"}), 404
+
+    # Extract fields
+    receiver_id = data.get("receiver_id")
+    message_text = data.get("message")
+    chat_id = data.get("chat_id")
+
+    # Validate inputs
+    if not receiver_id:
+        return jsonify({"msg": "receiver_id is required"}), 400
+    if not receiver_id.startswith("FMB_USER_"):
+        return jsonify({"msg": "Invalid receiver_id format"}), 400
+    if not message_text:
+        return jsonify({"msg": "message is required"}), 400
+
+    # Generate consistent chat_id if not provided
+    if not chat_id:
+        ids = sorted([sender['custom_id'], receiver_id])
+        chat_id = f"CHAT_{ids[0]}_{ids[1]}"
+
+    # Prepare message document
+    message_doc = {
+        "chat_id": chat_id,
+        "sender_id": sender["custom_id"],
+        "receiver_id": receiver_id,
+        "message": message_text,
+        "timestamp": datetime.utcnow()
+    }
+
+    # Insert into MongoDB
+    result = messages_collection.insert_one(message_doc)
+    
+    # Emit real-time message via WebSocket
+    socketio.emit('new_message', {
+        'chat_id': chat_id,
+        'sender_id': sender["custom_id"],
+        'receiver_id': receiver_id,
+        'message': message_text,
+        'timestamp': datetime.utcnow().isoformat()
+    }, room=chat_id)
+
+    return jsonify({
+        "msg": "Message sent successfully",
+        "chat_id": chat_id,
+        "message_id": str(result.inserted_id)
+    }), 201
+
+# -------------------------------
+# Get messages for a chat
+# -------------------------------
+@app.route('/messages/<chat_id>', methods=['GET'])
+@jwt_required()
+def get_messages(chat_id):
+    # Get current user to identify sender
+    current_user_email = get_jwt_identity()
+    current_user = users_collection.find_one({"email": current_user_email})
+    if not current_user:
+        return jsonify({"msg": "User not found"}), 404
+
+    current_user_id = current_user["custom_id"]
+
+    messages_cursor = messages_collection.find(
+        {"chat_id": chat_id},
+        {"_id": 0}
+    ).sort("timestamp", 1)
+
+    messages = []
+    for msg in messages_cursor:
+        # Convert timestamp to ISO format
+        if "timestamp" in msg:
+            ts = msg["timestamp"]
+            if isinstance(ts, datetime):
+                msg["timestamp"] = ts.isoformat()
+
+        # Add sender identification for frontend
+        msg["is_sender"] = msg["sender_id"] == current_user_id
+        messages.append(msg)
+
+    return jsonify(messages), 200
+
+# -------------------------------
+# Get all chats for logged-in user - FIXED VERSION
+# -------------------------------
+@app.route('/chats', methods=['GET'])
+@jwt_required()
+def get_user_chats():
+    user_email = get_jwt_identity()
+    user = users_collection.find_one({"email": user_email})
+    if not user:
+        return jsonify({"msg": "User not found"}), 404
+        
+    user_id = user["custom_id"]
+
+    # Get the latest message from each chat
+    pipeline = [
+        {
+            "$match": {
+                "$or": [
+                    {"sender_id": user_id},
+                    {"receiver_id": user_id}
+                ]
+            }
+        },
+        {
+            "$sort": {"timestamp": -1}
+        },
+        {
+            "$group": {
+                "_id": "$chat_id",
+                "last_message": {"$first": "$message"},
+                "sender_id": {"$first": "$sender_id"},
+                "receiver_id": {"$first": "$receiver_id"},
+                "timestamp": {"$first": "$timestamp"},
+            }
+        },
+        {
+            "$sort": {"timestamp": -1}
+        }
+    ]
+    
+    chats = list(messages_collection.aggregate(pipeline))
+    
+    # Format the response
+    chat_list = []
+    for chat in chats:
+        # Determine the other user in the chat
+        other_user_id = chat["receiver_id"] if chat["sender_id"] == user_id else chat["sender_id"]
+        
+        # Get other user's details
+        other_user = users_collection.find_one(
+            {"custom_id": other_user_id}, 
+            {"_id": 0, "full_name": 1, "email": 1}
+        )
+        
+        chat_list.append({
+            "chat_id": chat["_id"],
+            "last_message": chat["last_message"],
+            "sender_id": chat["sender_id"],
+            "receiver_id": chat["receiver_id"],
+            "other_user_name": other_user.get("full_name", "Unknown") if other_user else "Unknown",
+            "other_user_email": other_user.get("email", "") if other_user else "",
+            "timestamp": chat["timestamp"].isoformat() if isinstance(chat["timestamp"], datetime) else str(chat["timestamp"]),
+        })
+
+    return jsonify(chat_list), 200
+
+# -------------------------------
+# WebSocket Event Handlers
+# -------------------------------
+@socketio.on('connect')
+def handle_connect():
+    print(f"Client connected: {request.sid}")
+
+@socketio.on('disconnect')
+def handle_disconnect():
+    print(f"Client disconnected: {request.sid}")
+
+@socketio.on('join_chat')
+def handle_join_chat(data):
+    try:
+        chat_id = data.get('chat_id')
+        if chat_id:
+            join_room(chat_id)
+            print(f"User joined chat room: {chat_id}")
+            emit('user_joined', {'chat_id': chat_id, 'message': 'User joined chat'}, room=chat_id)
+        else:
+            print("No chat_id provided for join_chat")
+    except Exception as e:
+        print(f"Error in join_chat: {e}")
+
+@socketio.on('leave_chat')
+def handle_leave_chat(data):
+    chat_id = data.get('chat_id')
+    # SocketIO automatically handles leaving rooms on disconnect
+    print(f"User left chat room: {chat_id}")
+
+@socketio.on('typing')
+def handle_typing(data):
+    try:
+        chat_id = data.get('chat_id')
+        user_id = data.get('user_id')
+        is_typing = data.get('is_typing', False)
+        
+        if chat_id and user_id:
+            emit('user_typing', {
+                'user_id': user_id,
+                'is_typing': is_typing
+            }, room=chat_id, include_self=False)
+            print(f"User {user_id} typing in {chat_id}: {is_typing}")
+        else:
+            print("Missing chat_id or user_id in typing event")
+    except Exception as e:
+        print(f"Error in typing handler: {e}")
+
+@socketio.on('message_read')
+def handle_message_read(data):
+    try:
+        chat_id = data.get('chat_id')
+        user_id = data.get('user_id')
+        message_id = data.get('message_id')
+        
+        if chat_id and user_id:
+            # Update message read status in database (you can implement this)
+            emit('message_read_update', {
+                'user_id': user_id,
+                'message_id': message_id,
+                'chat_id': chat_id
+            }, room=chat_id)
+            print(f"User {user_id} read message in {chat_id}")
+    except Exception as e:
+        print(f"Error in message_read handler: {e}")
+
+# -------------------------------
+# Health check endpoint
+# -------------------------------
+@app.route('/health', methods=['GET'])
+def health_check():
+    return jsonify({
+        "status": "healthy",
+        "timestamp": datetime.utcnow().isoformat(),
+        "service": "Flask Auth API"
+    }), 200
+
+# -------------------------------
+# Run the server with SocketIO
+# -------------------------------
+if __name__ == '__main__':
+    print("Starting Flask-SocketIO server with eventlet WSGI...")
+    import eventlet
+    import eventlet.wsgi
+    eventlet.wsgi.server(eventlet.listen(('0.0.0.0', 8000)), app)

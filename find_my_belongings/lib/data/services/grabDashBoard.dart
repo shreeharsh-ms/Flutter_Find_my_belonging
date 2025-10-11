@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 class ApiService {
-  static const String baseUrl = 'http://127.0.0.1:5000'; // or your LAN IP for web
+  static const String baseUrl = 'http://10.101.221.152:8000'; // or your LAN IP for web
 
   static Future<Map<String, dynamic>> fetchDashboard(String token) async {
     final url = Uri.parse('$baseUrl/dashboard');

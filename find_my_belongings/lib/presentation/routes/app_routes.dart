@@ -24,6 +24,8 @@ class AppRoutes {
   static const lostItems = '/lost-items';
   static const reportLostItem = '/report-lost-item';
   static const itemDetail = '/item-detail';
+  static const whatDidYouFind = '/what-did-you-find';
+  static const foundItemReport = '/found-item-report'; // Added new route
 
   // Messages / Communication
   static const messages = '/messages';

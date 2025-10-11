@@ -144,16 +144,25 @@ class _LostFoundScreenState extends State<LostFoundScreen> with SingleTickerProv
 
   void _handleContactOwner(Map<String, dynamic> item) {
     AppLogger.i('Contact owner: ${item['id']}', tag: 'LostFoundScreen');
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => ChatScreen(
-        item: item,
-        otherUser: {
-          'name': item['finderName'] ?? 'Finder',
-          'contact': item['finderContact'] ?? '',
-        },
-      )),
-    );
+Navigator.push(
+  context,
+  MaterialPageRoute(
+    builder: (_) => ChatScreen(
+      item: item,
+      scannedOwner: {
+        'ownerName': item['finderName'] ?? 'Finder',
+        'ownerEmail': item['finderContact'] ?? '',
+        'userId': item['finderId'] ?? '', // optional if you have an ID
+      },
+      loggedUser: {
+        'name': 'Me',          // replace with actual logged-in user info
+        'email': 'me@email.com',
+        'id': 'myId',
+      },
+    ),
+  ),
+);
+;
   }
 
   void _handleMarkAsFound(String itemId) {

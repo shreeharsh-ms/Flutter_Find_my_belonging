@@ -3,6 +3,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/logger.dart';
 import '../../core/theme/app_colors.dart';
+import 'dart:convert';
+import 'dart:typed_data';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import '../../data/services/grabDashBoard.dart';
+
+
+
+
 
 class QRGeneratorScreen extends StatefulWidget {
   const QRGeneratorScreen({super.key});
@@ -12,27 +22,174 @@ class QRGeneratorScreen extends StatefulWidget {
 }
 
 class _QRGeneratorScreenState extends State<QRGeneratorScreen> {
-  final String _userQrData = "FMB_USER_${DateTime.now().millisecondsSinceEpoch}";
+  Uint8List? _qrImageBytes; // For storing QR image from SharedPreferences
+  String? _userQrData; // will hold backend-provided custom_id
+
   bool _isDownloading = false;
 
   // Mock user data - replace with actual user data
-  final Map<String, dynamic> _userData = {
-    'name': 'Shivam',
-    'id': 'CSE2025-123',
-    'email': 'shivam@college.edu',
-    'phone': '+91 98765 43210',
-    'department': 'Computer Science',
-  };
+Map<String, dynamic> _userData = {
+  'name': 'User',
+  'id': 'Unknown',
+  'email': 'N/A',
+  'phone': 'N/A',
+  'department': 'N/A',
+};
+Future<void> _loadUserInfo() async {
+  final prefs = await SharedPreferences.getInstance();
+
+  setState(() {
+    _userData = {
+      'name': prefs.getString('full_name') ?? 'User',
+      'id': prefs.getString('student_id') ?? 'Unknown',
+      'email': prefs.getString('email') ?? 'N/A',
+      'phone': prefs.getString('phone') ?? 'N/A',
+      'department': prefs.getString('department') ?? 'N/A',
+    };
+  });
+}
+
+
+@override
+@override
+void initState() {
+  super.initState();
+  _initData();
+}
+
+bool _isLoading = true;
+
+Future<void> _initData() async {
+  setState(() => _isLoading = true);
+
+  await _loadUserInfoFromApi(); // <-- new API-based method
+
+  setState(() {
+    _isLoading = false;
+  });
+}
+
+
+
+// @override
+// void initState() {
+//   super.initState();
+//   _loadUserQrData();
+//   _loadUserInfo();
+// }
+
+Future<void> _loadUserQrData() async {
+  final prefs = await SharedPreferences.getInstance();
+  final customId = prefs.getString('custom_id');
+
+  if (customId != null) {
+    setState(() {
+      _userQrData = customId;
+    });
+
+    await _loadQRFromPrefs();
+
+    if (_qrImageBytes == null) {
+      await _generateAndSaveQR(); // await here
+    }
+  } else {
+    setState(() {
+      _userQrData = "FMB_USER_UNKNOWN";
+    });
+  }
+}
+
+
+Future<void> _generateAndSaveQR() async {
+  if (_userQrData == null) return;
+
+  final qrPainter = QrPainter(
+    data: _userQrData!,
+    version: QrVersions.auto,
+    gapless: false,
+    color: Colors.black,
+    emptyColor: Colors.white,
+  );
+
+  final picData = await qrPainter.toImageData(200);
+  final bytes = picData!.buffer.asUint8List();
+
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.setString('user_qr', base64Encode(bytes));
+
+  setState(() {
+    _qrImageBytes = bytes;
+  });
+}
+
+
+  Future<void> _loadQRFromPrefs() async {
+    final prefs = await SharedPreferences.getInstance();
+    final qrBase64 = prefs.getString('user_qr');
+    if (qrBase64 != null) {
+      setState(() {
+        _qrImageBytes = base64Decode(qrBase64);
+      });
+    }
+  }
+
+  Future<void> _loadUserInfoFromApi() async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final token = prefs.getString('token');
+
+    if (token == null) {
+      AppLogger.e('No token found', tag: 'QRGeneratorScreen');
+      return;
+    }
+
+    final result = await ApiService.fetchDashboard(token);
+
+    if (result.containsKey('error')) {
+      AppLogger.e('Error fetching dashboard: ${result['error']}', tag: 'QRGeneratorScreen');
+      return;
+    }
+
+    final user = result['user'] ?? {};
+
+    // Save to SharedPreferences
+    await prefs.setString('full_name', user['full_name'] ?? 'User');
+    await prefs.setString('student_id', user['student_id'] ?? 'Unknown');
+    await prefs.setString('email', user['email'] ?? 'N/A');
+    await prefs.setString('phone', user['phone'] ?? 'N/A');
+    await prefs.setString('department', user['department'] ?? 'N/A');
+    await prefs.setString('custom_id', user['custom_id'] ?? 'FMB_USER_UNKNOWN');
+
+    setState(() {
+      _userData = {
+        'name': user['full_name'] ?? 'User',
+        'id': user['student_id'] ?? 'Unknown',
+        'email': user['email'] ?? 'N/A',
+        'phone': user['phone'] ?? 'N/A',
+        'department': user['department'] ?? 'N/A',
+      };
+      _userQrData = user['custom_id'] ?? 'FMB_USER_UNKNOWN';
+    });
+
+    // Generate QR if not already saved
+    await _loadQRFromPrefs();
+    if (_qrImageBytes == null) await _generateAndSaveQR();
+  } catch (e) {
+    AppLogger.e('Failed to load user info: $e', tag: 'QRGeneratorScreen');
+  }
+}
+
+
 
   void _downloadQR() async {
     setState(() => _isDownloading = true);
     AppLogger.i('Downloading QR code', tag: 'QRGeneratorScreen');
-    
+
     // Simulate download process
     await Future.delayed(const Duration(seconds: 2));
-    
+
     setState(() => _isDownloading = false);
-    
+
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: const Text('QR Code downloaded successfully!'),
@@ -45,7 +202,6 @@ class _QRGeneratorScreenState extends State<QRGeneratorScreen> {
 
   void _shareQR() {
     AppLogger.i('Sharing QR code', tag: 'QRGeneratorScreen');
-    // TODO: Implement share functionality
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: const Text('Sharing QR code...'),
@@ -57,9 +213,10 @@ class _QRGeneratorScreenState extends State<QRGeneratorScreen> {
   }
 
   void _copyQRData() {
-    Clipboard.setData(ClipboardData(text: _userQrData));
+    Clipboard.setData(ClipboardData(text: _userQrData ?? 'FMB_USER_UNKNOWN'));
+
     AppLogger.i('QR data copied to clipboard', tag: 'QRGeneratorScreen');
-    
+
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: const Text('QR Data copied to clipboard!'),
@@ -74,7 +231,7 @@ class _QRGeneratorScreenState extends State<QRGeneratorScreen> {
     showDialog(
       context: context,
       builder: (context) => QRDetailsDialog(
-        qrData: _userQrData,
+        qrData: _userQrData ?? 'FMB_USER_UNKNOWN',
         userData: _userData,
       ),
     );
@@ -109,19 +266,12 @@ class _QRGeneratorScreenState extends State<QRGeneratorScreen> {
         padding: const EdgeInsets.all(16),
         child: Column(
           children: [
-            // Header Card
             _buildHeaderCard(),
             const SizedBox(height: 20),
-            
-            // QR Code Container
             _buildQRContainer(),
             const SizedBox(height: 20),
-            
-            // Action Buttons
             _buildActionButtons(),
             const SizedBox(height: 24),
-            
-            // Usage Instructions
             _buildInstructions(),
           ],
         ),
@@ -211,112 +361,100 @@ class _QRGeneratorScreenState extends State<QRGeneratorScreen> {
     );
   }
 
-  Widget _buildQRContainer() {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: AppColors.cardBackground,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.surfaceVariant),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.shadow,
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Column(
-        children: [
-          // QR Code Placeholder
-          Container(
+
+Widget _buildQRContainer() {
+  return Container(
+    padding: const EdgeInsets.all(20),
+    decoration: BoxDecoration(
+      color: AppColors.cardBackground,
+      borderRadius: BorderRadius.circular(16),
+      border: Border.all(color: AppColors.surfaceVariant),
+      boxShadow: [
+        BoxShadow(
+          color: AppColors.shadow,
+          blurRadius: 8,
+          offset: const Offset(0, 2),
+        ),
+      ],
+    ),
+    child: Column(
+      children: [
+        // --- QR Image ---
+        if (!kIsWeb && _qrImageBytes != null)
+          Image.memory(
+            _qrImageBytes!,
             width: 180,
             height: 180,
-            decoration: BoxDecoration(
-              color: AppColors.background,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: AppColors.outlineVariant),
-            ),
-            child: Stack(
-              children: [
-                // QR Pattern Simulation
-                CustomPaint(
-                  painter: _QRPatternPainter(),
-                ),
-                Center(
-                  child: Container(
-                    width: 32,
-                    height: 32,
-                    decoration: const BoxDecoration(
-                      color: AppColors.primary,
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(
-                      Icons.qr_code_2_rounded,
-                      color: AppColors.onPrimary,
-                      size: 18,
-                    ),
-                  ),
-                ),
-              ],
+            fit: BoxFit.contain,
+          )
+        else
+          SizedBox(
+            width: 180,
+            height: 180,
+            child: QrImageView(
+              data: _userQrData ?? "FMB_USER_UNKNOWN",
+              version: QrVersions.auto,
+              size: 180,
+              backgroundColor: Colors.white,
             ),
           ),
-          const SizedBox(height: 16),
-          
-          // QR Data
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: AppColors.outline),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'QR Code ID',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: AppColors.onSurfaceVariant,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        _userQrData,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
-                          color: AppColors.onSurface,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                IconButton(
-                  onPressed: _copyQRData,
-                  icon: const Icon(Icons.copy_rounded, size: 18),
-                  style: IconButton.styleFrom(
-                    backgroundColor: AppColors.outlineVariant,
-                    padding: const EdgeInsets.all(6),
-                    minimumSize: const Size(36, 36),
-                  ),
-                ),
-              ],
-            ),
+
+        const SizedBox(height: 16),
+
+        // --- QR Data Display Box ---
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: AppColors.outline),
           ),
-        ],
-      ),
-    );
-  }
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'QR Code ID',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.onSurfaceVariant,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      _userQrData ?? 'FMB_USER_UNKNOWN',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        color: AppColors.onSurface,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton(
+                onPressed: _copyQRData,
+                icon: const Icon(Icons.copy_rounded, size: 18),
+                style: IconButton.styleFrom(
+                  backgroundColor: AppColors.outlineVariant,
+                  padding: const EdgeInsets.all(6),
+                  minimumSize: const Size(36, 36),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
 
   Widget _buildActionButtons() {
     return Row(
@@ -379,7 +517,8 @@ class _QRGeneratorScreenState extends State<QRGeneratorScreen> {
                         height: 18,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          valueColor: AlwaysStoppedAnimation<Color>(AppColors.onPrimary),
+                          valueColor:
+                              AlwaysStoppedAnimation<Color>(AppColors.onPrimary),
                         ),
                       ),
                     ]
@@ -508,86 +647,6 @@ class _QRGeneratorScreenState extends State<QRGeneratorScreen> {
   }
 }
 
-// QR Pattern Painter for realistic QR code simulation
-class _QRPatternPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()..color = AppColors.black87;
-    final cellSize = size.width / 21; // 21x21 grid for QR simulation
-
-    // Draw corner markers
-    _drawCornerMarker(canvas, const Offset(0, 0), cellSize);
-    _drawCornerMarker(canvas, Offset(size.width - 7 * cellSize, 0), cellSize);
-    _drawCornerMarker(canvas, Offset(0, size.height - 7 * cellSize), cellSize);
-
-    // Draw some random pattern cells
-    final random = RandomPattern();
-    for (int i = 0; i < 21; i++) {
-      for (int j = 0; j < 21; j++) {
-        if (random.shouldDraw(i, j)) {
-          final rect = Rect.fromLTWH(
-            i * cellSize,
-            j * cellSize,
-            cellSize,
-            cellSize,
-          );
-          canvas.drawRect(rect, paint);
-        }
-      }
-    }
-  }
-
-  void _drawCornerMarker(Canvas canvas, Offset offset, double cellSize) {
-    final paint = Paint()..color = AppColors.black87;
-    
-    // Outer square
-    canvas.drawRect(
-      Rect.fromLTWH(offset.dx, offset.dy, 7 * cellSize, 7 * cellSize),
-      paint,
-    );
-    
-    // Inner white square
-    final whitePaint = Paint()..color = AppColors.background;
-    canvas.drawRect(
-      Rect.fromLTWH(
-        offset.dx + cellSize,
-        offset.dy + cellSize,
-        5 * cellSize,
-        5 * cellSize,
-      ),
-      whitePaint,
-    );
-    
-    // Inner black square
-    canvas.drawRect(
-      Rect.fromLTWH(
-        offset.dx + 2 * cellSize,
-        offset.dy + 2 * cellSize,
-        3 * cellSize,
-        3 * cellSize,
-      ),
-      paint,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
-
-// Simple pattern generator for QR simulation
-class RandomPattern {
-  bool shouldDraw(int x, int y) {
-    // Skip corner markers
-    if ((x < 7 && y < 7) || 
-        (x > 13 && y < 7) || 
-        (x < 7 && y > 13)) {
-      return false;
-    }
-    
-    // Create a deterministic pattern based on position
-    return (x * y) % 3 == 0 || (x + y) % 4 == 0;
-  }
-}
 
 // QR Details Dialog
 class QRDetailsDialog extends StatelessWidget {
