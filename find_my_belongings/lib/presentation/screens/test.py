@@ -12,6 +12,7 @@ import base64
 from io import BytesIO
 import uuid
 from datetime import datetime
+from bson import ObjectId
 
 app = Flask(__name__)
 CORS(app)
@@ -33,6 +34,9 @@ db = client["flask_auth_db"]  # Database
 users_collection = db["users"]
 items_collection = db["items"]  # NEW: Items collection
 messages_collection = db["messages"]
+
+# Add this collection after your existing MongoDB collections
+found_items_collection = db["found_items"]  # Collection for found item reports
 
 
 # -------------------------------
@@ -101,6 +105,8 @@ def signup():
 @app.route('/login', methods=['POST'])
 def login():
     data = request.get_json()
+    print("Received login data:", data)  # <-- Print all received data
+
     email = data.get('email')
     password = data.get('password')
 
@@ -109,23 +115,38 @@ def login():
 
     # Find user in MongoDB
     user = users_collection.find_one({"email": email})
-    if not user or not check_password_hash(user['password_hash'], password):
+    if not user:
+        return jsonify({"msg": "Invalid credentials"}), 401
+
+    if not check_password_hash(user['password_hash'], password):
         return jsonify({"msg": "Invalid credentials"}), 401
 
     # Create JWT access token
     access_token = create_access_token(identity=email)
 
-    # Get QR code and userId (custom_id)
-    qr_base64 = user.get('qr_code')
-    user_id = user.get('custom_id')
-    full_name = user.get('full_name')
+    # Extract fields from DB
+    qr_base64 = user.get('qr_code', None)
+    user_id = user.get('custom_id', None)
+    full_name = user.get('full_name', email.split('@')[0])
+    department = user.get('department')
+    if not department:  # None or empty string
+        department = 'General'
+
+    # Print user info for debugging
+    print("User found:", {
+        "userId": user_id,
+        "full_name": full_name,
+        "department": department,
+        "qr_code": qr_base64
+    })
 
     # Return all relevant info
     return jsonify({
         "token": access_token,
         "qr_code": qr_base64,
-        "userId": user_id,       # <-- Added userId
-        "full_name": full_name   # <-- Optional: name
+        "userId": user_id,
+        "full_name": full_name,
+        "department": department  # <-- Added department
     }), 200
 
 # -------------------------------
@@ -413,6 +434,220 @@ def health_check():
         "timestamp": datetime.utcnow().isoformat(),
         "service": "Flask Auth API"
     }), 200
+# Add these imports at the top
+# -------------------------------
+# Report Found Item
+# -------------------------------
+@app.route('/found_items/report', methods=['POST'])
+@jwt_required()
+def report_found_item():
+    try:
+        current_user_email = get_jwt_identity()
+        data = request.get_json()
+        
+        # Get finder info from database
+        finder = users_collection.find_one({"email": current_user_email})
+        if not finder:
+            return jsonify({"msg": "Finder not found"}), 404
+
+        # Validate required fields
+        required_fields = ['item_name', 'item_category', 'item_description', 'found_location', 'owner_info']
+        for field in required_fields:
+            if field not in data:
+                return jsonify({"msg": f"Missing required field: {field}"}), 400
+
+        # Verify owner exists
+        owner_id = data['owner_info'].get('owner_id')
+        if not owner_id:
+            return jsonify({"msg": "Owner ID is required"}), 400
+
+        owner = users_collection.find_one({"custom_id": owner_id})
+        if not owner:
+            return jsonify({"msg": "Item owner not found"}), 404
+
+        # Create found item document
+        found_item_doc = {
+            "report_id": f"FOUND_{uuid.uuid4().hex[:8]}",
+            "finder_id": finder["custom_id"],
+            "finder_email": finder["email"],
+            "finder_name": finder.get("full_name", "Unknown"),
+            "finder_department": finder.get("department", "Unknown"),
+            "finder_phone": finder.get("phone", ""),
+            
+            "owner_id": owner_id,
+            "owner_email": owner.get("email", ""),
+            "owner_name": owner.get("full_name", "Unknown"),
+            "owner_department": owner.get("department", "Unknown"),
+            "owner_phone": owner.get("phone", ""),
+            
+            "item_name": data['item_name'],
+            "item_category": data['item_category'],
+            "item_description": data['item_description'],
+            "found_location": data['found_location'],
+            "found_date_time": datetime.utcnow(),
+            
+            "evidence_image": data.get('evidence_image'),  # Base64 image
+            "status": "reported",  # reported, contacted, returned, closed
+            "created_at": datetime.utcnow(),
+            "updated_at": datetime.utcnow()
+        }
+
+        # Insert into database
+        result = found_items_collection.insert_one(found_item_doc)
+        
+        # Emit real-time notification to item owner via WebSocket
+        socketio.emit('new_found_item_report', {
+            'report_id': found_item_doc['report_id'],
+            'finder_name': found_item_doc['finder_name'],
+            'item_name': found_item_doc['item_name'],
+            'found_location': found_item_doc['found_location'],
+            'timestamp': datetime.utcnow().isoformat()
+        }, room=owner_id)  # Send to owner's room
+
+        return jsonify({
+            "msg": "Found item report submitted successfully",
+            "report_id": found_item_doc['report_id'],
+            "status": "reported"
+        }), 201
+
+    except Exception as e:
+        print(f"Error reporting found item: {e}")
+        return jsonify({"msg": "Internal server error", "error": str(e)}), 500
+
+# -------------------------------
+# Get My Found Item Reports (as finder)
+# -------------------------------
+@app.route('/found_items/my_reports', methods=['GET'])
+@jwt_required()
+def get_my_found_reports():
+    try:
+        current_user_email = get_jwt_identity()
+        user = users_collection.find_one({"email": current_user_email})
+        if not user:
+            return jsonify({"msg": "User not found"}), 404
+
+        user_id = user["custom_id"]
+        
+        # Get reports where current user is the finder
+        reports = list(found_items_collection.find(
+            {"finder_id": user_id},
+            {"_id": 0, "evidence_image": 0}  # Exclude binary data and MongoDB _id
+        ).sort("created_at", -1))
+
+        # Convert datetime objects to strings
+        for report in reports:
+            for key, value in report.items():
+                if isinstance(value, datetime):
+                    report[key] = value.isoformat()
+
+        return jsonify({"reports": reports}), 200
+
+    except Exception as e:
+        print(f"Error fetching found reports: {e}")
+        return jsonify({"msg": "Internal server error", "error": str(e)}), 500
+
+# -------------------------------
+# Get Found Items Reported to Me (as owner)
+# -------------------------------
+@app.route('/found_items/reported_to_me', methods=['GET'])
+@jwt_required()
+def get_found_items_reported_to_me():
+    try:
+        current_user_email = get_jwt_identity()
+        user = users_collection.find_one({"email": current_user_email})
+        if not user:
+            return jsonify({"msg": "User not found"}), 404
+
+        user_id = user["custom_id"]
+        
+        # Get reports where current user is the owner
+        reports = list(found_items_collection.find(
+            {"owner_id": user_id},
+            {"_id": 0, "evidence_image": 0}
+        ).sort("created_at", -1))
+
+        # Convert datetime objects to strings
+        for report in reports:
+            for key, value in report.items():
+                if isinstance(value, datetime):
+                    report[key] = value.isoformat()
+
+        return jsonify({"reports": reports}), 200
+
+    except Exception as e:
+        print(f"Error fetching found items reported to me: {e}")
+        return jsonify({"msg": "Internal server error", "error": str(e)}), 500
+
+# -------------------------------
+# Update Found Item Status
+# -------------------------------
+@app.route('/found_items/<report_id>/status', methods=['PUT'])
+@jwt_required()
+def update_found_item_status(report_id):
+    try:
+        current_user_email = get_jwt_identity()
+        data = request.get_json()
+        
+        new_status = data.get('status')
+        valid_statuses = ['reported', 'contacted', 'returned', 'closed']
+        
+        if new_status not in valid_statuses:
+            return jsonify({"msg": f"Invalid status. Must be one of: {valid_statuses}"}), 400
+
+        # Find the report
+        report = found_items_collection.find_one({"report_id": report_id})
+        if not report:
+            return jsonify({"msg": "Report not found"}), 404
+
+        # Verify user is either finder or owner
+        user = users_collection.find_one({"email": current_user_email})
+        user_id = user["custom_id"]
+        
+        if user_id not in [report['finder_id'], report['owner_id']]:
+            return jsonify({"msg": "Not authorized to update this report"}), 403
+
+        # Update status
+        found_items_collection.update_one(
+            {"report_id": report_id},
+            {
+                "$set": {
+                    "status": new_status,
+                    "updated_at": datetime.utcnow()
+                }
+            }
+        )
+
+        # Notify the other party about status change
+        other_party_id = report['owner_id'] if user_id == report['finder_id'] else report['finder_id']
+        socketio.emit('found_item_status_updated', {
+            'report_id': report_id,
+            'new_status': new_status,
+            'updated_by': user_id,
+            'timestamp': datetime.utcnow().isoformat()
+        }, room=other_party_id)
+
+        return jsonify({
+            "msg": f"Status updated to {new_status}",
+            "report_id": report_id,
+            "new_status": new_status
+        }), 200
+
+    except Exception as e:
+        print(f"Error updating found item status: {e}")
+        return jsonify({"msg": "Internal server error", "error": str(e)}), 500
+
+# -------------------------------
+# WebSocket event for joining user rooms
+# -------------------------------
+@socketio.on('join_user_room')
+def handle_join_user_room(data):
+    try:
+        user_id = data.get('user_id')
+        if user_id:
+            join_room(user_id)
+            print(f"User joined their room: {user_id}")
+    except Exception as e:
+        print(f"Error in join_user_room: {e}")
 
 # -------------------------------
 # Run the server with SocketIO

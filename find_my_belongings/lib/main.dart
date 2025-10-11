@@ -18,6 +18,8 @@ import 'presentation/screens/found_item_report_screen.dart'; // Import new scree
 import 'presentation/routes/app_routes.dart';
 import 'core/logger.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'presentation/screens/dashboard_screen.dart' as dashboard;
+import 'presentation/screens/found_item_detail_screen.dart'; 
 
 
 void main() async {
@@ -69,7 +71,14 @@ class MyApp extends StatelessWidget {
             loggedUser: args['loggedUser'] ?? {},
           );
         },
-        
+        // In your main.dart routes section
+AppRoutes.foundItemDetail: (context) {
+  final args = ModalRoute.of(context)!.settings.arguments as Map<String, dynamic>? ?? {};
+  return FoundItemDetailScreen(
+    report: args['report'] ?? {},
+    onStatusUpdate: args['onStatusUpdate'] ?? () {},
+  );
+},
         // New Found Item Report route
 // In main.dart routes section
 AppRoutes.foundItemReport: (context) {
@@ -103,12 +112,12 @@ class _ScreenSelectorState extends State<ScreenSelector> {
 
   Future<void> _loadLoggedUser() async {
     final prefs = await SharedPreferences.getInstance();
-    setState(() {
+    setState(() {  
       loggedUser = {
         'userName': prefs.getString('userName') ?? 'Unknown',
         'userEmail': prefs.getString('userEmail') ?? 'Unknown',
         'userId': prefs.getString('userId') ?? 'unknown_user_${DateTime.now().millisecondsSinceEpoch}',
-        'department': prefs.getString('department') ?? 'Unknown Department',
+        'department': prefs.getString('userDepartment') ?? 'Unknown Department',
         'phone': prefs.getString('phone') ?? '',
       };
     });

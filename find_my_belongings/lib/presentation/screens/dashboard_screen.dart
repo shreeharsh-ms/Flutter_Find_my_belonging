@@ -1,7 +1,7 @@
-// lib/presentation/screens/dashboard_screen.dart
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/logger.dart';
-import '../../core/theme/dashboard_color.dart'; // Import the color constants
+import '../../core/theme/dashboard_color.dart';
 import '../widgets/profile_summary_card.dart';
 import '../widgets/lost_items_panel.dart';
 import '../widgets/notifications_section.dart';
@@ -12,11 +12,11 @@ import 'qr_scanner_screen.dart';
 import 'lost_found_screen.dart';
 import 'messages_screen.dart';
 import 'settings_screen.dart';
-import 'package:flutter/foundation.dart'; // for kIsWeb
-import 'package:flutter/services.dart';   // for SystemUiOverlayStyle
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import '../../data/services/grabDashBoard.dart';
-
+import '../../data/services/found_items_service.dart';
+import 'found_item_detail_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -28,65 +28,71 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen> {
   int _currentIndex = 0;
   bool _loading = true;
-Map<String, dynamic>? _dashboardData;
-String? _errorMessage;
+  Map<String, dynamic>? _dashboardData;
+  String? _errorMessage;
+  List<dynamic> _foundItemsReports = [];
 
-@override
-void initState() {
-  super.initState();
-  _loadDashboard();
-}
-
-Future<void> _loadDashboard() async {
-  try {
-    final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('token');
-
-    if (token == null) {
-      setState(() {
-        _errorMessage = 'No token found. Please log in again.';
-        _loading = false;
-      });
-      Navigator.pushReplacementNamed(context, AppRoutes.login);
-      return;
-    }
-
-    final result = await ApiService.fetchDashboard(token);
-    if (result.containsKey('error')) {
-      setState(() {
-        _errorMessage = result['error'];
-        _loading = false;
-      });
-      return;
-    }
-    if (result['error'] == 'Invalid token') {
-  await prefs.remove('token');
-  Navigator.pushReplacementNamed(context, AppRoutes.login);
-}
-
-
-    setState(() {
-      _dashboardData = result;
-      _loading = false;
-    });
-
-  } catch (e) {
-    setState(() {
-      _errorMessage = 'Failed to load dashboard: $e';
-      _loading = false;
-    });
+  @override
+  void initState() {
+    super.initState();
+    _loadDashboard();
+    _loadFoundItemsReports();
   }
-}
 
+  Future<void> _loadFoundItemsReports() async {
+    try {
+      final result = await FoundItemsService.getFoundItemsReportedToMe();
+      if (result['success'] == true) {
+        setState(() {
+          _foundItemsReports = result['reports'] ?? [];
+        });
+      }
+    } catch (e) {
+      print('Error loading found items: $e');
+    }
+  }
 
-  // Mock data - replace with real data from your backend
-  final Map<String, dynamic> _userData = {
-    'name': 'Shivam',
-    'id': 'CSE2025-123',
-    'email': 'shivam@college.edu',
-    'profileImage': null,
-  };
+  Future<void> _loadDashboard() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('token');
 
+      if (token == null) {
+        setState(() {
+          _errorMessage = 'No token found. Please log in again.';
+          _loading = false;
+        });
+        Navigator.pushReplacementNamed(context, AppRoutes.login);
+        return;
+      }
+
+      final result = await ApiService.fetchDashboard(token);
+      if (result.containsKey('error')) {
+        setState(() {
+          _errorMessage = result['error'];
+          _loading = false;
+        });
+        return;
+      }
+      if (result['error'] == 'Invalid token') {
+        await prefs.remove('token');
+        Navigator.pushReplacementNamed(context, AppRoutes.login);
+      }
+
+      setState(() {
+        _dashboardData = result;
+        _loading = false;
+      });
+
+    } catch (e) {
+      setState(() {
+        _errorMessage = 'Failed to load dashboard: $e';
+        _loading = false;
+      });
+    }
+  }
+
+  // Mock data
   final List<Map<String, dynamic>> _lostItems = [
     {
       'id': '1',
@@ -123,21 +129,19 @@ Future<void> _loadDashboard() async {
     },
   ];
 
-
   void _onItemTapped(int index) {
     setState(() => _currentIndex = index);
     
-    // Handle navigation to different screens
     switch (index) {
-      case 0: // Home (current)
+      case 0:
         break;
-      case 1: // Lost & Found
+      case 1:
         Navigator.pushReplacementNamed(context, AppRoutes.lostFound);
         break;
-      case 2: // Messages
+      case 2:
         Navigator.pushReplacementNamed(context, AppRoutes.messages);
         break;
-      case 3: // Settings
+      case 3:
         Navigator.pushReplacementNamed(context, AppRoutes.settings);
         break;
     }
@@ -174,6 +178,18 @@ Future<void> _loadDashboard() async {
     );
   }
 
+  void _handleFoundItemTap(Map<String, dynamic> report) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => FoundItemDetailScreen(
+          report: report,
+          onStatusUpdate: _loadFoundItemsReports,
+        ),
+      ),
+    );
+  }
+
   void _handleMarkAsFound(String itemId) {
     AppLogger.i('Mark as found: $itemId', tag: 'Dashboard');
     setState(() {
@@ -192,18 +208,15 @@ Future<void> _loadDashboard() async {
 
   void _handleNotificationTap(String notificationId) {
     AppLogger.i('Notification tapped: $notificationId', tag: 'Dashboard');
-    // Navigate to chat or details screen
     _navigateToMessages();
   }
 
   void _handleEditProfile() {
     AppLogger.i('Edit profile tapped', tag: 'Dashboard');
-    // Navigator.push(context, MaterialPageRoute(builder: (_) => EditProfileScreen()));
   }
 
   void _handleDownloadQR() {
     AppLogger.i('Download QR tapped', tag: 'Dashboard');
-    // Implement QR download functionality
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: const Text('QR Code downloaded successfully!'),
@@ -214,115 +227,251 @@ Future<void> _loadDashboard() async {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    if (_loading) {
-  return const Scaffold(
-    body: Center(child: CircularProgressIndicator()),
-  );
-}
-
-if (_errorMessage != null) {
-  return Scaffold(
-    body: Center(
-      child: Text(
-        _errorMessage!,
-        style: TextStyle(color: Colors.red, fontSize: 16),
-      ),
-    ),
-  );
-}
-final user = _dashboardData?['user'] ?? {};
-final userName = user['full_name'] ?? 'User';
-final userId = user['student_id'] ?? 'Unknown';
-final userEmail = user['email'] ?? 'N/A';
-
-
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      appBar: AppBar(
-        title: Text(
-        'Welcome, $userName 👋',
-
-          style: const TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.w600,
-            color: AppColors.onSurface,
-          ),
-        ),
-        backgroundColor: AppColors.background,
-        foregroundColor: AppColors.onSurface,
-        elevation: 0.5,
-        systemOverlayStyle: kIsWeb ? null : SystemUiOverlayStyle.dark,
-        actions: [
-          IconButton(
-            onPressed: () {
-              AppLogger.i('Notifications icon tapped', tag: 'Dashboard');
-              _navigateToMessages();
-            },
-            icon: Badge(
-              isLabelVisible: _notifications.any((n) => !n['read']),
-              label: Text(
-                _notifications.where((n) => !n['read']).length.toString(),
-                style: const TextStyle(fontSize: 10),
-              ),
-              child: const Icon(Icons.notifications_outlined, size: 22),
-            ),
-          ),
-          IconButton(
-            onPressed: _navigateToSettings,
-            icon: const Icon(Icons.settings_outlined, size: 22),
-          ),
-          const SizedBox(width: 4),
-        ],
-      ),
-      body: SingleChildScrollView(
+  Widget _buildRecentActivity() {
+    if (_foundItemsReports.isEmpty) {
+      return Container(
         padding: const EdgeInsets.all(16),
-        child: Column(
-          children: [
-            // Profile Summary Card
-ProfileSummaryCard(
-  userName: userName,
-  userId: userId,
-  userEmail: userEmail,
-  profileImage: user['profile_image'],
-  onEditProfile: _handleEditProfile,
-  onDownloadQR: _handleDownloadQR,
-),
-
-
-
-            const SizedBox(height: 20),
-
-            // Quick Actions Row
-            _buildQuickActions(),
-
-            const SizedBox(height: 20),
-
-            // Lost Items Panel
-            LostItemsPanel(
-              lostItems: _lostItems,
-              onReportLost: _handleReportLostItem,
-              onMarkAsFound: _handleMarkAsFound,
+        decoration: BoxDecoration(
+          color: AppColors.cardBackground,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppColors.surfaceVariant),
+          boxShadow: [
+            BoxShadow(
+              color: AppColors.shadow,
+              blurRadius: 8,
+              offset: const Offset(0, 2),
             ),
-
-            const SizedBox(height: 20),
-
-            // Notifications Section
-            NotificationsSection(
-              notifications: _notifications,
-              onNotificationTap: _handleNotificationTap,
-            ),
-
-            const SizedBox(height: 80),
           ],
         ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Recent Activity',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                color: AppColors.onSurface,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                children: [
+                  Icon(
+                    Icons.inbox_rounded,
+                    size: 48,
+                    color: AppColors.onSurface.withOpacity(0.3),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'No recent activity',
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: AppColors.onSurface.withOpacity(0.5),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.cardBackground,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.surfaceVariant),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.shadow,
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
       ),
-      bottomNavigationBar: CustomBottomNav(
-        currentIndex: _currentIndex,
-        onTap: _onItemTapped,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'Recent Activity',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.onSurface,
+                ),
+              ),
+              Badge(
+                label: Text(_foundItemsReports.length.toString()),
+                backgroundColor: AppColors.primary,
+                textColor: AppColors.onPrimary,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Column(
+            children: _foundItemsReports.take(3).map((report) {
+              return _buildFoundItemCard(report);
+            }).toList(),
+          ),
+          if (_foundItemsReports.length > 3) ...[
+            const SizedBox(height: 8),
+            Center(
+              child: TextButton(
+                onPressed: _navigateToLostFound,
+                child: Text(
+                  'View All (${_foundItemsReports.length})',
+                  style: TextStyle(
+                    color: AppColors.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
       ),
     );
+  }
+
+  Widget _buildFoundItemCard(Map<String, dynamic> report) {
+    final itemName = report['item_name'] ?? 'Unknown Item';
+    final finderName = report['finder_name'] ?? 'Someone';
+    final foundLocation = report['found_location'] ?? 'Unknown Location';
+    final status = report['status'] ?? 'reported';
+    final foundDate = report['found_date_time'] != null 
+        ? _formatDateTime(report['found_date_time'])
+        : 'Recently';
+
+    Color statusColor = AppColors.primary;
+    String statusText = 'Reported';
+    
+    switch (status) {
+      case 'contacted':
+        statusColor = AppColors.secondary;
+        statusText = 'Contacted';
+        break;
+      case 'returned':
+        statusColor = AppColors.success;
+        statusText = 'Returned';
+        break;
+      case 'closed':
+        statusColor = AppColors.onSurface.withOpacity(0.5);
+        statusText = 'Closed';
+        break;
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: AppColors.transparent,
+        child: InkWell(
+          onTap: () => _handleFoundItemTap(report),
+          borderRadius: BorderRadius.circular(12),
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              border: Border.all(color: AppColors.surfaceVariant),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withOpacity(0.1),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    Icons.find_in_page_rounded,
+                    color: AppColors.primary,
+                    size: 20,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        itemName,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.onSurface,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Found by $finderName • $foundLocation',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: AppColors.onSurface.withOpacity(0.7),
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        foundDate,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: AppColors.onSurface.withOpacity(0.5),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: statusColor.withOpacity(0.1),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: statusColor.withOpacity(0.3)),
+                  ),
+                  child: Text(
+                    statusText,
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      color: statusColor,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _formatDateTime(String dateTimeString) {
+    try {
+      final dateTime = DateTime.parse(dateTimeString);
+      final now = DateTime.now();
+      final difference = now.difference(dateTime);
+
+      if (difference.inMinutes < 1) return 'Just now';
+      if (difference.inMinutes < 60) return '${difference.inMinutes}m ago';
+      if (difference.inHours < 24) return '${difference.inHours}h ago';
+      if (difference.inDays < 7) return '${difference.inDays}d ago';
+      
+      return '${dateTime.day}/${dateTime.month}/${dateTime.year}';
+    } catch (e) {
+      return 'Recently';
+    }
   }
 
   Widget _buildQuickActions() {
@@ -401,7 +550,7 @@ ProfileSummaryCard(
         border: Border.all(color: color.withOpacity(0.2)),
       ),
       child: Material(
-        color: AppColors.transparent,
+        color: Colors.transparent,
         child: InkWell(
           onTap: onPressed,
           borderRadius: BorderRadius.circular(12),
@@ -417,7 +566,7 @@ ProfileSummaryCard(
                 ),
                 child: Icon(
                   icon,
-                  color: AppColors.onPrimary,
+                  color: Colors.white,
                   size: 18,
                 ),
               ),
@@ -434,6 +583,103 @@ ProfileSummaryCard(
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    if (_errorMessage != null) {
+      return Scaffold(
+        body: Center(
+          child: Text(
+            _errorMessage!,
+            style: const TextStyle(color: Colors.red, fontSize: 16),
+          ),
+        ),
+      );
+    }
+
+    final user = _dashboardData?['user'] ?? {};
+    final userName = user['full_name'] ?? 'User';
+    final userId = user['student_id'] ?? 'Unknown';
+    final userEmail = user['email'] ?? 'N/A';
+
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      appBar: AppBar(
+        title: Text(
+          'Welcome, $userName 👋',
+          style: const TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.w600,
+            color: AppColors.onSurface,
+          ),
+        ),
+        backgroundColor: AppColors.background,
+        foregroundColor: AppColors.onSurface,
+        elevation: 0.5,
+        systemOverlayStyle: kIsWeb ? null : SystemUiOverlayStyle.dark,
+        actions: [
+          IconButton(
+            onPressed: _navigateToMessages,
+            icon: Badge(
+              isLabelVisible: _notifications.any((n) => !n['read']),
+              label: Text(
+                _notifications.where((n) => !n['read']).length.toString(),
+                style: const TextStyle(fontSize: 10),
+              ),
+              child: const Icon(Icons.notifications_outlined, size: 22),
+            ),
+          ),
+          IconButton(
+            onPressed: _navigateToSettings,
+            icon: const Icon(Icons.settings_outlined, size: 22),
+          ),
+          const SizedBox(width: 4),
+        ],
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          children: [
+            ProfileSummaryCard(
+              userName: userName,
+              userId: userId,
+              userEmail: userEmail,
+              profileImage: user['profile_image'],
+              onEditProfile: _handleEditProfile,
+              onDownloadQR: _handleDownloadQR,
+            ),
+
+            const SizedBox(height: 20),
+            _buildQuickActions(),
+            const SizedBox(height: 20),
+            _buildRecentActivity(),
+            const SizedBox(height: 20),
+            LostItemsPanel(
+              lostItems: _lostItems,
+              onReportLost: _handleReportLostItem,
+              onMarkAsFound: _handleMarkAsFound,
+            ),
+            const SizedBox(height: 20),
+            NotificationsSection(
+              notifications: _notifications,
+              onNotificationTap: _handleNotificationTap,
+            ),
+            const SizedBox(height: 80),
+          ],
+        ),
+      ),
+      bottomNavigationBar: CustomBottomNav(
+        currentIndex: _currentIndex,
+        onTap: _onItemTapped,
       ),
     );
   }

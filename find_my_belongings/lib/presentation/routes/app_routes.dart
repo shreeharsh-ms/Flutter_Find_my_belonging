@@ -30,4 +30,5 @@ class AppRoutes {
   // Messages / Communication
   static const messages = '/messages';
   static const chat = '/chat';
+  static const String foundItemDetail = '/found-item-detail';
 }

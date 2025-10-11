@@ -3,7 +3,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 class ApiService {
-  static const String baseUrl = 'http://10.101.221.152:8000';
+  static const String baseUrl = 'http://0.0.0.0:8000';
 
   /// Login API with proper user data caching
   static Future<Map<String, dynamic>> login(String email, String password) async {
@@ -33,7 +33,7 @@ class ApiService {
           print("Stored userId: ${data['userId'].toString()}");
         }
         
-        // Store user name - THIS IS WHAT YOU'RE MISSING
+        // Store user name
         if (data.containsKey('full_name') && data['full_name'] != null) {
           await prefs.setString('userName', data['full_name'].toString());
           print("Stored userName: ${data['full_name'].toString()}");
@@ -43,9 +43,23 @@ class ApiService {
           print("Stored fallback userName: ${email.split('@')[0]}");
         }
         
-        // Store user email - THIS IS WHAT YOU'RE MISSING
+        // Store user email
         await prefs.setString('userEmail', email);
         print("Stored userEmail: $email");
+
+        // Store user department - NEW: Added department storage
+        if (data.containsKey('department') && data['department'] != null) {
+          await prefs.setString('userDepartment', data['department'].toString());
+          print("Stored userDepartment: ${data['department'].toString()}");
+        } else if (data.containsKey('dept') && data['dept'] != null) {
+          // Try alternative key 'dept'
+          await prefs.setString('userDepartment', data['dept'].toString());
+          print("Stored userDepartment (from dept): ${data['dept'].toString()}");
+        } else {
+          // Fallback: use default department
+          await prefs.setString('userDepartment', 'General');
+          print("Stored fallback userDepartment: General");
+        }
 
         // Store QR code
         if (data.containsKey('qr_code') && data['qr_code'] != null) {
@@ -59,6 +73,7 @@ class ApiService {
         print("- userId: ${prefs.getString('userId')}");
         print("- userName: ${prefs.getString('userName')}");
         print("- userEmail: ${prefs.getString('userEmail')}");
+        print("- userDepartment: ${prefs.getString('userDepartment')}"); // NEW: Added department
         print("- user_qr: ${prefs.getString('user_qr')?.substring(0, 50)}...");
 
         return {'success': true, 'data': data};
@@ -90,7 +105,16 @@ class ApiService {
       );
 
       if (response.statusCode == 200) {
-        return {'success': true, 'data': jsonDecode(response.body)};
+        final data = jsonDecode(response.body);
+        
+        // NEW: Update department from dashboard if available
+        if (data.containsKey('department') && data['department'] != null) {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('userDepartment', data['department'].toString());
+          print("Updated userDepartment from dashboard: ${data['department'].toString()}");
+        }
+
+        return {'success': true, 'data': data};
       } else if (response.statusCode == 401) {
         // Invalid or expired token, remove stored token
         final prefs = await SharedPreferences.getInstance();
@@ -112,8 +136,22 @@ class ApiService {
     print("userId: ${prefs.getString('userId')}");
     print("userName: ${prefs.getString('userName')}");
     print("userEmail: ${prefs.getString('userEmail')}");
+    print("userDepartment: ${prefs.getString('userDepartment')}"); // NEW: Added department
     print("user_qr: ${prefs.getString('user_qr') != null ? 'Exists' : 'NULL'}");
     print("All keys: ${prefs.getKeys()}");
     print("======================================");
+  }
+
+  /// NEW: Method to update department separately
+  static Future<void> updateUserDepartment(String department) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('userDepartment', department);
+    print("Updated userDepartment: $department");
+  }
+
+  /// NEW: Method to get user department
+  static Future<String?> getUserDepartment() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString('userDepartment');
   }
 }

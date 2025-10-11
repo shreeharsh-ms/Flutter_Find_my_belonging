@@ -81,7 +81,7 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
               try {
                 if (code.startsWith('FMB_USER_')) {
                   final itemId = code.replaceFirst('FMB_USER_', '');
-                  final fetchedItem = await FmbApi(baseUrl: "http://10.101.221.152:8000")
+                  final fetchedItem = await FmbApi(baseUrl: "http://0.0.0.0:8000")
                       .fetchItemDetails(itemId);
 
                   if (fetchedItem != null) {
@@ -140,26 +140,30 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
       _showResultCard = false;
     });
   }
-void _contactOwner() async {
+  void _contactOwner() async {
   AppLogger.i('Redirecting to WhatDidYouFind screen', tag: 'QRScannerScreen');
 
   final prefs = await SharedPreferences.getInstance();
-  final loggedUserName = prefs.getString('user_name') ?? 'Unknown';
-  final loggedUserEmail = prefs.getString('user_email') ?? 'Unknown';
-  final loggedUserId = prefs.getString('user_id') ?? 'unknown_user_${DateTime.now().millisecondsSinceEpoch}';
+  
+  // Use the CORRECT key names that match what's stored in SharedPreferences
+  final loggedUserName = prefs.getString('userName') ?? 'Unknown';
+  final loggedUserEmail = prefs.getString('userEmail') ?? 'Unknown';
+  final loggedUserId = prefs.getString('userId') ?? 'unknown_user_${DateTime.now().millisecondsSinceEpoch}';
 
   // Debug: print logged-in user info
-  print('Logged-in User Info:');
+  print('=== QR Scanner - Logged-in User Info ===');
   print('Name: $loggedUserName');
   print('Email: $loggedUserEmail');
   print('User ID: $loggedUserId');
+  print('All available keys: ${prefs.getKeys()}');
+  
   AppLogger.i('Logged-in User Info -> Name: $loggedUserName, Email: $loggedUserEmail, UserId: $loggedUserId', tag: 'QRScannerScreen');
 
   // Ensure scanned item has userId
   final scannedUserId = _scannedItem['userId'] ?? 'unknown_scanned_${DateTime.now().millisecondsSinceEpoch}';
 
   // Debug: print scanned owner info
-  print('Scanned Owner Info:');
+  print('=== QR Scanner - Scanned Owner Info ===');
   print('Name: ${_scannedItem['ownerName']}');
   print('Email: ${_scannedItem['ownerEmail']}');
   print('Department: ${_scannedItem['department']}');
@@ -177,16 +181,15 @@ void _contactOwner() async {
           'department': _scannedItem['department'],
         },
         loggedUser: {
-          'userName': loggedUserName,
-          'userEmail': loggedUserEmail,
-          'userId': loggedUserId,
-          'department': prefs.getString('user_department') ?? 'Unknown Department',
+          'userName': loggedUserName,  // This will now be "rosmia renoj"
+          'userEmail': loggedUserEmail, // This will now be "rosmia@gmail.com"
+          'userId': loggedUserId,       // This will now be "FMB_USER_0c0a0c1b"
+          'department': 'Unknown Department', // You can add this to SharedPreferences later
         },
       ),
     ),
   );
 }
-
   void _markAsFound() {
     AppLogger.i('Marking item as found', tag: 'QRScannerScreen');
     setState(() {

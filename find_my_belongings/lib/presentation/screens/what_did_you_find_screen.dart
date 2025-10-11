@@ -1,5 +1,6 @@
 // lib/presentation/screens/what_did_you_find_screen.dart
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/theme/found_item_colors.dart';
 import 'found_item_report_screen.dart';
 
@@ -64,26 +65,57 @@ class _WhatDidYouFindScreenState extends State<WhatDidYouFindScreen> {
     ),
   ];
 
+  // Method to get logged user info from SharedPreferences
+  Future<Map<String, dynamic>> _getLoggedUserInfo() async {
+    final prefs = await SharedPreferences.getInstance();
+    
+    // Debug: Print all stored preferences
+    print('=== SharedPreferences Debug ===');
+    print('All keys: ${prefs.getKeys()}');
+    print('userName: ${prefs.getString('userName')}');
+    print('userEmail: ${prefs.getString('userEmail')}');
+    print('userId: ${prefs.getString('userId')}');
+    print('department: ${prefs.getString('userDepartment')}');
+    print('phone: ${prefs.getString('phone')}');
+    print('==============================');
+    
+    // Return user info from SharedPreferences with fallbacks
+    return {
+      'name': prefs.getString('userName') ?? 
+              prefs.getString('user_name') ?? 
+              'Unknown User',
+      'email': prefs.getString('userEmail') ?? 
+               prefs.getString('user_email') ?? 
+               'unknown@example.com',
+      'userId': prefs.getString('userId') ?? 
+                prefs.getString('user_id') ?? 
+                'unknown_user_${DateTime.now().millisecondsSinceEpoch}',
+      'department': prefs.getString('userDepartment') ??
+             prefs.getString('user_department') ??
+             prefs.getString('department') ??
+             'Unknown Department',
+      'phone': prefs.getString('phone') ?? '',
+    };
+  }
+
   void _onCategorySelected(String categoryId) {
     setState(() {
       _selectedCategory = categoryId;
     });
   }
-void _onContinuePressed() {
+
+void _onContinuePressed() async {
+    final prefs = await SharedPreferences.getInstance();
   if (_selectedCategory != null) {
     final selectedCategory = _categories.firstWhere((cat) => cat.id == _selectedCategory);
 
-    // Debug prints to check user info
-    print('=== _onContinuePressed ===');
-    print('Selected Category: ${selectedCategory.title}');
-    print('Logged User: ${widget.loggedUser}');
-    print('Scanned Owner: ${widget.scannedOwner}');
+    // Get logged user info - first from props, then from SharedPreferences
+    final loggedUserFromPrefs = await _getLoggedUserInfo();
+    final loggedUser = widget.loggedUser ?? loggedUserFromPrefs;
     
     // Ensure we have userIds with fallbacks
     final scannedUserId = widget.scannedOwner?['userId'] ?? 'unknown_owner_${DateTime.now().millisecondsSinceEpoch}';
-    final loggedUserId = widget.loggedUser?['userId'] ?? 'unknown_finder_${DateTime.now().millisecondsSinceEpoch}';
-
-    print('scannedUserId: $scannedUserId, loggedUserId: $loggedUserId');
+    final loggedUserId = loggedUser['userId'] ?? 'unknown_finder_${DateTime.now().millisecondsSinceEpoch}';
 
     Navigator.push(
       context,
@@ -96,16 +128,19 @@ void _onContinuePressed() {
             'description': 'Item found from ${selectedCategory.title} category',
           },
           userInfo: {
-            'name': widget.loggedUser?['userName'] ?? 'Finder',
-            'department': widget.loggedUser?['department'] ?? 'Unknown Department',
-            'email': widget.loggedUser?['userEmail'] ?? 'finder@example.com',
-            'phone': widget.loggedUser?['phone'] ?? '',
+            'name': loggedUser['userName'] ?? loggedUser['name'] ?? 'Finder',
+            'department': prefs.getString('userDepartment') ??
+             prefs.getString('user_department') ??
+             prefs.getString('department') ??
+             'Unknown Department',
+            'email': loggedUser['userEmail'] ?? loggedUser['email'] ?? 'finder@example.com',
+            'phone': loggedUser['phone'] ?? '',
             'userId': loggedUserId,
           },
           itemOwnerInfo: {
-            'name': widget.scannedOwner?['ownerName'] ?? 'Unknown Owner',
-            'department': widget.scannedOwner?['department'] ?? 'Unknown Department',
-            'email': widget.scannedOwner?['ownerEmail'] ?? 'unknown@example.com',
+            'name': widget.scannedOwner?['ownerName'] ?? widget.scannedOwner?['name'] ?? 'Unknown Owner', // Fixed this line
+            'department': widget.scannedOwner?['department'] ?? 'Unknown Department', // Make sure this key exists
+            'email': widget.scannedOwner?['ownerEmail'] ?? widget.scannedOwner?['email'] ?? 'unknown@example.com', // Fixed this line
             'phone': widget.scannedOwner?['phone'] ?? '',
             'userId': scannedUserId,
           },
@@ -115,17 +150,15 @@ void _onContinuePressed() {
   }
 }
 
-void _onNotFromThisPressed() {
-  // Debug prints to check user info
-  print('=== _onNotFromThisPressed ===');
-  print('Logged User: ${widget.loggedUser}');
-  print('Scanned Owner: ${widget.scannedOwner}');
+void _onNotFromThisPressed() async {
+    final prefs = await SharedPreferences.getInstance();
+  // Get logged user info - first from props, then from SharedPreferences
+  final loggedUserFromPrefs = await _getLoggedUserInfo();
+  final loggedUser = widget.loggedUser ?? loggedUserFromPrefs;
 
   // Ensure we have userIds with fallbacks
   final scannedUserId = widget.scannedOwner?['userId'] ?? 'unknown_owner_${DateTime.now().millisecondsSinceEpoch}';
-  final loggedUserId = widget.loggedUser?['userId'] ?? 'unknown_finder_${DateTime.now().millisecondsSinceEpoch}';
-
-  print('scannedUserId: $scannedUserId, loggedUserId: $loggedUserId');
+  final loggedUserId = loggedUser['userId'] ?? 'unknown_finder_${DateTime.now().millisecondsSinceEpoch}';
 
   Navigator.push(
     context,
@@ -138,16 +171,19 @@ void _onNotFromThisPressed() {
           'description': 'Item found from Other category',
         },
         userInfo: {
-          'name': widget.loggedUser?['userName'] ?? 'Finder',
-          'department': widget.loggedUser?['department'] ?? 'Unknown Department',
-          'email': widget.loggedUser?['userEmail'] ?? 'finder@example.com',
-          'phone': widget.loggedUser?['phone'] ?? '',
+          'name': loggedUser['userName'] ?? loggedUser['name'] ?? 'Finder',
+          'department': prefs.getString('userDepartment') ??
+             prefs.getString('user_department') ??
+             prefs.getString('department') ??
+             'Unknown Department',
+          'email': loggedUser['userEmail'] ?? loggedUser['email'] ?? 'finder@example.com',
+          'phone': loggedUser['phone'] ?? '',
           'userId': loggedUserId,
         },
         itemOwnerInfo: {
-          'name': widget.scannedOwner?['ownerName'] ?? 'Item Owner',
-          'department': widget.scannedOwner?['department'] ?? 'Unknown Department',
-          'email': widget.scannedOwner?['ownerEmail'] ?? 'owner@example.com',
+          'name': widget.scannedOwner?['ownerName'] ?? widget.scannedOwner?['name'] ?? 'Item Owner', // Fixed
+          'department': widget.scannedOwner?['department'] ?? 'Unknown Department', // Make sure this key exists
+          'email': widget.scannedOwner?['ownerEmail'] ?? widget.scannedOwner?['email'] ?? 'owner@example.com', // Fixed
           'phone': widget.scannedOwner?['phone'] ?? '',
           'userId': scannedUserId,
         },
@@ -155,8 +191,6 @@ void _onNotFromThisPressed() {
     ),
   );
 }
-
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(

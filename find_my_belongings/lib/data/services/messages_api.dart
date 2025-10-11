@@ -5,7 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 class MessagesApi {
   final String baseUrl;
 
-  MessagesApi({this.baseUrl = "http://10.101.221.152:8000"});
+  MessagesApi({this.baseUrl = "http://0.0.0.0:8000"});
 
   String? _token;
 

@@ -36,7 +36,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
-    _chatApi = ChatApi(baseUrl: "http://10.101.221.152:8000");
+    _chatApi = ChatApi(baseUrl: "http://0.0.0.0:8000");
     _loadTokenAndMessages();
   }
 

@@ -3,6 +3,11 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../core/theme/findItemreport.dart';
+import '../../data/services/report_found_api.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'dart:convert';
+
+
 
 class FoundItemReportScreen extends StatefulWidget {
   final Map<String, dynamic> itemDetails;
@@ -102,36 +107,71 @@ class _FoundItemReportScreenState extends State<FoundItemReportScreen> {
     });
   }
 
-  Future<void> _submitReport() async {
-    if (!_formKey.currentState!.validate()) {
-      return;
-    }
-
-    if (_charCount == 0) {
-      _showError("Please describe what you found");
-      return;
-    }
-
-    setState(() {
-      _isSubmitting = true;
-    });
-
-    try {
-      // Simulate API call
-      await Future.delayed(const Duration(seconds: 2));
-      _showSuccess();
-    } catch (e) {
-      _showError("Failed to submit report: ${e.toString()}");
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isSubmitting = false;
-        });
-      }
-    }
+ // Update the _submitReport method
+Future<void> _submitReport() async {
+  if (!_formKey.currentState!.validate()) {
+    return;
   }
 
-  void _showSuccess() {
+  if (_charCount == 0) {
+    _showError("Please describe what you found");
+    return;
+  }
+
+  setState(() {
+    _isSubmitting = true;
+  });
+
+  try {
+    // Get token from SharedPreferences
+    final prefs = await SharedPreferences.getInstance();
+    final token = prefs.getString('token');
+    
+    if (token == null) {
+      _showError("Please login again");
+      return;
+    }
+
+    // Convert image to base64 if exists
+    String? imageBase64;
+    if (_selectedImage != null) {
+      final bytes = await _selectedImage!.readAsBytes();
+      imageBase64 = base64Encode(bytes);
+    }
+
+    // Prepare report data
+    final reportData = FoundItemReportApi.prepareReportData(
+      itemDetails: widget.itemDetails,
+      userInfo: widget.userInfo,
+      itemOwnerInfo: widget.itemOwnerInfo,
+      message: _messageController.text,
+      imageBase64: imageBase64,
+      location: _autoLocation,
+    );
+
+    // Submit to backend
+    final result = await FoundItemReportApi.submitFoundItemReport(
+      token: token,
+      reportData: reportData,
+    );
+
+    if (result['success'] == true) {
+      _showSuccess(result['message']);
+    } else {
+      _showError(result['message'] ?? "Failed to submit report");
+    }
+  } catch (e) {
+    _showError("Failed to submit report: ${e.toString()}");
+  } finally {
+    if (mounted) {
+      setState(() {
+        _isSubmitting = false;
+      });
+    }
+  }
+}
+
+  void _showSuccess(String message) {
     showDialog(
       context: context,
       barrierDismissible: false,

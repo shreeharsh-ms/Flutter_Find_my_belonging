@@ -6,7 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'dart:io';
 
 class ApiService {
-  static const String baseUrl = 'http://10.101.221.152:8000';
+  static const String baseUrl = 'http://0.0.0.0:8000';
 
   static Future<Map<String, dynamic>> signup({
     required String fullName,

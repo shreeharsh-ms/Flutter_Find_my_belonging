@@ -11,7 +11,7 @@ class ChatApi {
   bool _isConnected = false;
   String? _currentChatId;
 
-  ChatApi({this.baseUrl = "http://10.101.221.152:8000"});
+  ChatApi({this.baseUrl = "http://0.0.0.0:8000"});
 
   String? _token;
 
