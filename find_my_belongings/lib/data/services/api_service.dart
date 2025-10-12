@@ -5,8 +5,49 @@ import 'package:shared_preferences/shared_preferences.dart';
 class ApiService {
   static const String baseUrl = 'http://0.0.0.0:8000';
 
+  static Future<void> storeUserProfileData(Map<String, dynamic> userData) async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+
+    // Store phone number
+    if (userData['phone'] != null && userData['phone'].toString().isNotEmpty) {
+      await prefs.setString('userPhone', userData['phone'].toString());
+      print("✅ Stored phone: ${userData['phone']}");
+    }
+
+    // Store student ID
+    if (userData['student_id'] != null && userData['student_id'].toString().isNotEmpty) {
+      await prefs.setString('studentId', userData['student_id'].toString());
+      print("✅ Stored student ID: ${userData['student_id']}");
+    }
+
+    // Store address
+    if (userData['address'] != null && userData['address'].toString().isNotEmpty) {
+      await prefs.setString('userAddress', userData['address'].toString());
+      print("✅ Stored address: ${userData['address']}");
+    }
+
+    print('✅ Successfully stored additional user profile data');
+  } catch (e) {
+    print('❌ Error storing user profile data: $e');
+  }
+}
+
+static Future<Map<String, dynamic>> getUserProfileData() async {
+  final prefs = await SharedPreferences.getInstance();
+  return {
+    'fullName': prefs.getString('userName') ?? 'Unknown',
+    'contactNumber': prefs.getString('userPhone') ?? 'Not provided',
+    'email': prefs.getString('userEmail') ?? 'Unknown',
+    'studentId': prefs.getString('studentId') ?? 'Not provided',
+    'address': prefs.getString('userAddress') ?? 'Not provided',
+    'department': prefs.getString('userDepartment') ?? 'General',
+  };
+}
+
   /// Login API with proper user data caching
 static Future<Map<String, dynamic>> login(String email, String password) async {
+    final prefs = await SharedPreferences.getInstance();
   try {
     final url = Uri.parse('$baseUrl/login');
     final response = await http.post(
@@ -28,10 +69,20 @@ static Future<Map<String, dynamic>> login(String email, String password) async {
       await prefs.setString('userName', data['full_name']?.toString() ?? email.split('@')[0]);
       await prefs.setString('userEmail', email);
       await prefs.setString('userDepartment', data['department']?.toString() ?? 'General');
+      if (data['student_id'] != null) {
+  await prefs.setString('studentId', data['student_id'].toString());
+}
+
       if (data['qr_code'] != null) {
         await prefs.setString('user_qr', data['qr_code']);
       }
+            if (data['phone'] != null) {
+        await prefs.setString('userPhone', data['phone'].toString());
+      }
 
+      if (data['address'] != null) {
+        await prefs.setString('userAddress', data['address'].toString());
+      }
       // ✅ CRITICAL: Fetch ACTUAL settings from backend API
       try {
         await fetchUserSettingsFromAPI();
@@ -45,6 +96,23 @@ static Future<Map<String, dynamic>> login(String email, String password) async {
 
       // Debug: Print all stored data
       await debugStoredData();
+  print("🔹 Login Debug — Stored Values Immediately After Login:");
+print("Token: ${prefs.getString('token')}");
+print("User ID: ${prefs.getString('userId')}");
+print("Student ID: ${prefs.getString('studentId')}");
+print("Full Name: ${prefs.getString('userName')}");
+print("Email: ${prefs.getString('userEmail')}");
+print("Phone: ${prefs.getString('userPhone')}");
+print("Department: ${prefs.getString('userDepartment')}");
+print("QR Code Exists?: ${prefs.getString('user_qr') != null}");
+print("Privacy - qr_code_visibility: ${prefs.getBool('qr_code_visibility')}");
+print("Privacy - profile_visibility: ${prefs.getString('profile_visibility')}");
+print("Privacy - two_factor_auth: ${prefs.getBool('two_factor_auth')}");
+print("Notifications - push_notifications: ${prefs.getBool('push_notifications')}");
+print("Notifications - found_item_alerts: ${prefs.getBool('found_item_alerts')}");
+print("Notifications - message_notifications: ${prefs.getBool('message_notifications')}");
+print("Notifications - scan_notifications: ${prefs.getBool('scan_notifications')}");
+print("Notifications - sound_vibration: ${prefs.getBool('sound_vibration')}");
 
       return {'success': true, 'data': data};
     } else {

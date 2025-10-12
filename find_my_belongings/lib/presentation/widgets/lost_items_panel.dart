@@ -1,18 +1,71 @@
-// lib/presentation/widgets/lost_items_panel.dart
 import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
+import '../../data/services/lost_items_api.dart';
 
-class LostItemsPanel extends StatelessWidget {
-  final List<Map<String, dynamic>> lostItems;
+class LostItemsPanel extends StatefulWidget {
   final VoidCallback onReportLost;
-  final Function(String) onMarkAsFound;
+  final Function(String) onItemTap;
 
   const LostItemsPanel({
     super.key,
-    required this.lostItems,
     required this.onReportLost,
-    required this.onMarkAsFound,
+    required this.onItemTap,
   });
+
+  @override
+  State<LostItemsPanel> createState() => _LostItemsPanelState();
+}
+
+class _LostItemsPanelState extends State<LostItemsPanel> {
+  final LostItemsApi _lostItemsApi = LostItemsApi();
+  List<dynamic> _lostItems = [];
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadLostItems();
+  }
+
+  Future<void> _loadLostItems() async {
+    try {
+      setState(() {
+        _isLoading = true;
+      });
+      
+      final items = await _lostItemsApi.getMyLostReports();
+      setState(() {
+        _lostItems = items;
+        _isLoading = false;
+      });
+    } catch (e) {
+      print('❌ Error loading lost items: $e');
+      setState(() {
+        _isLoading = false;
+      });
+    }
+  }
+
+  Future<void> _markAsFound(String reportId) async {
+    try {
+      await _lostItemsApi.markAsFound(reportId);
+      // Refresh the list
+      await _loadLostItems();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Item marked as found!'),
+          backgroundColor: Colors.green,
+        ),
+      );
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to mark as found: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -48,7 +101,7 @@ class LostItemsPanel extends StatelessWidget {
               ),
               Badge(
                 label: Text(
-                  lostItems.length.toString(),
+                  _lostItems.length.toString(),
                   style: const TextStyle(fontSize: 11),
                 ),
                 backgroundColor: AppColors.primary,
@@ -69,7 +122,7 @@ class LostItemsPanel extends StatelessWidget {
               ),
             ),
             child: InkWell(
-              onTap: onReportLost,
+              onTap: widget.onReportLost,
               borderRadius: BorderRadius.circular(12),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -82,7 +135,7 @@ class LostItemsPanel extends StatelessWidget {
                   const SizedBox(width: 6),
                   Text(
                     'Report Lost Item',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 14,
                       color: AppColors.primary,
                       fontWeight: FontWeight.w600,
@@ -94,8 +147,17 @@ class LostItemsPanel extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           
-          // Lost Items List
-          if (lostItems.isEmpty)
+          // Loading State
+          if (_isLoading)
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 32),
+              child: const Center(
+                child: CircularProgressIndicator(),
+              ),
+            )
+          
+          // Empty State
+          else if (_lostItems.isEmpty)
             Container(
               padding: const EdgeInsets.symmetric(vertical: 32),
               child: Column(
@@ -116,9 +178,11 @@ class LostItemsPanel extends StatelessWidget {
                 ],
               ),
             )
+          
+          // Lost Items List
           else
             Column(
-              children: lostItems.map((item) => _buildLostItemCard(item)).toList(),
+              children: _lostItems.map((item) => _buildLostItemCard(item)).toList(),
             ),
         ],
       ),
@@ -126,6 +190,9 @@ class LostItemsPanel extends StatelessWidget {
   }
 
   Widget _buildLostItemCard(Map<String, dynamic> item) {
+    final status = item['status'] ?? 'reported';
+    final isActive = status == 'reported' || status == 'investigating';
+    
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(12),
@@ -141,78 +208,96 @@ class LostItemsPanel extends StatelessWidget {
             width: 32,
             height: 32,
             decoration: BoxDecoration(
-              color: _getStatusColor(item['status']).withOpacity(0.1),
+              color: _getStatusColor(status).withOpacity(0.1),
               shape: BoxShape.circle,
             ),
             child: Icon(
-              _getStatusIcon(item['status']),
-              color: _getStatusColor(item['status']),
+              _getStatusIcon(status),
+              color: _getStatusColor(status),
               size: 16,
             ),
           ),
           const SizedBox(width: 12),
+          
           // Item Details
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  item['title'],
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.onSurface,
+            child: InkWell(
+              onTap: () => widget.onItemTap(item['report_id']),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item['item_name'] ?? 'Unknown Item',
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.onSurface,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  item['description'],
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: AppColors.onSurfaceVariant,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  children: [
-                    Icon(
-                      Icons.location_on_outlined,
-                      size: 12,
+                  const SizedBox(height: 2),
+                  Text(
+                    item['color_features'] ?? 'No description',
+                    style: const TextStyle(
+                      fontSize: 12,
                       color: AppColors.onSurfaceVariant,
                     ),
-                    const SizedBox(width: 4),
-                    Text(
-                      item['location'],
-                      style: const TextStyle(
-                        fontSize: 11,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.location_on_outlined,
+                        size: 12,
                         color: AppColors.onSurfaceVariant,
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Icon(
-                      Icons.access_time_rounded,
-                      size: 12,
-                      color: AppColors.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      item['time'],
-                      style: const TextStyle(
-                        fontSize: 11,
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          item['location'] ?? 'Unknown location',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: AppColors.onSurfaceVariant,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Icon(
+                        Icons.access_time_rounded,
+                        size: 12,
                         color: AppColors.onSurfaceVariant,
                       ),
+                      const SizedBox(width: 4),
+                      Text(
+                        _formatDate(item['loss_date_time'] ?? item['created_at']),
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: AppColors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Status: ${_formatStatus(status)}',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: _getStatusColor(status),
+                      fontWeight: FontWeight.w500,
                     ),
-                  ],
-                ),
-              ],
+                  ),
+                ],
+              ),
             ),
           ),
-          // Found Button
-          if (item['status'] == 'active')
+          
+          // Found Button (only for active items)
+          if (isActive)
             IconButton(
-              onPressed: () => onMarkAsFound(item['id']),
+              onPressed: () => _markAsFound(item['report_id']),
               icon: const Icon(
                 Icons.check_circle_outline_rounded,
                 color: AppColors.success,
@@ -227,13 +312,49 @@ class LostItemsPanel extends StatelessWidget {
     );
   }
 
+  String _formatDate(String dateString) {
+    try {
+      final date = DateTime.parse(dateString);
+      final now = DateTime.now();
+      final difference = now.difference(date);
+      
+      if (difference.inDays > 0) {
+        return '${difference.inDays}d ago';
+      } else if (difference.inHours > 0) {
+        return '${difference.inHours}h ago';
+      } else if (difference.inMinutes > 0) {
+        return '${difference.inMinutes}m ago';
+      } else {
+        return 'Just now';
+      }
+    } catch (e) {
+      return 'Unknown time';
+    }
+  }
+
+  String _formatStatus(String status) {
+    switch (status) {
+      case 'reported':
+        return 'Reported';
+      case 'investigating':
+        return 'Investigating';
+      case 'found':
+        return 'Found';
+      case 'closed':
+        return 'Closed';
+      default:
+        return status;
+    }
+  }
+
   Color _getStatusColor(String status) {
     switch (status) {
-      case 'active':
+      case 'reported':
         return AppColors.error;
-      case 'pending':
+      case 'investigating':
         return AppColors.warning;
-      case 'resolved':
+      case 'found':
+      case 'closed':
         return AppColors.success;
       default:
         return AppColors.onSurfaceVariant;
@@ -242,11 +363,12 @@ class LostItemsPanel extends StatelessWidget {
 
   IconData _getStatusIcon(String status) {
     switch (status) {
-      case 'active':
+      case 'reported':
         return Icons.search_rounded;
-      case 'pending':
+      case 'investigating':
         return Icons.pending_actions_rounded;
-      case 'resolved':
+      case 'found':
+      case 'closed':
         return Icons.check_circle_rounded;
       default:
         return Icons.help_outline_rounded;

@@ -1,6 +1,5 @@
 import eventlet
 eventlet.monkey_patch()
-
 from flask import Flask, request, jsonify
 from flask_jwt_extended import JWTManager, create_access_token, jwt_required, get_jwt_identity
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -11,10 +10,12 @@ import qrcode
 import base64
 from io import BytesIO
 import uuid
-from datetime import datetime, timedelta
-lost_items_collection = db["lost_items"]
-
+from datetime import datetime, timedelta, timezone
+import random
+import smtplib
+from email.mime.text import MIMEText
 from bson import ObjectId
+import os
 
 app = Flask(__name__)
 CORS(app)
@@ -37,6 +38,7 @@ users_collection = db["users"]
 items_collection = db["items"]
 messages_collection = db["messages"]
 found_items_collection = db["found_items"]
+lost_items_collection = db["lost_items"]
 
 # -------------------------------
 # Helper function to generate QR code
@@ -73,68 +75,246 @@ initialize_privacy_settings()
 # -------------------------------
 @app.route('/signup', methods=['POST'])
 def signup():
-    data = request.get_json()
-    email = data.get('email')
-    password = data.get('password')
-    full_name = data.get('full_name')
+    try:
+        data = request.get_json()
+        email = data.get('email')
+        password = data.get('password')
+        full_name = data.get('full_name')
 
-    if not email or not password or not full_name:
-        return jsonify({"msg": "Full name, email, and password are required"}), 400
+        if not email or not password or not full_name:
+            return jsonify({"msg": "Full name, email, and password are required"}), 400
 
-    if users_collection.find_one({"email": email}):
-        return jsonify({"msg": "User already exists"}), 400
+        # Check if email is verified via OTP
+        if email not in otp_storage or not otp_storage[email].get('verified', False):
+            return jsonify({"msg": "Email not verified. Please complete OTP verification first."}), 400
 
-    password_hash = generate_password_hash(password)
-    custom_id = f"FMB_USER_{uuid.uuid4().hex[:8]}"
+        # Check if user already exists
+        if users_collection.find_one({"email": email}):
+            return jsonify({"msg": "User already exists"}), 400
 
-    user_doc = {
-        "email": email,
-        "full_name": full_name,
-        "password_hash": password_hash,
-        "phone": data.get("phone"),
-        "alternate_email": data.get("alternate_email"),
-        "student_id": data.get("student_id"),
-        "department": data.get("department"),
-        "organization": data.get("organization"),
-        "address": data.get("address"),
-        "profile_image": data.get("profile_image"),
-        "custom_id": custom_id,
-        "privacy": {
-            "qr_code_visibility": True,
-            "profile_visibility": "only_known_users",
-            "two_factor_auth": False
-        },
-        "notifications": {
-            "push_notifications": True,
-            "found_item_alerts": True,
-            "message_notifications": True,
-            "scan_notifications": False,
-            "sound_vibration": True
-        },
-        "preferences": {
-            "theme": "system_default",
-            "language": "english",
-            "auto_login": True
-        },
-        "created_at": datetime.utcnow(),
-        "updated_at": datetime.utcnow()
-    }
+        # Validate password strength
+        if len(password) < 6:
+            return jsonify({"msg": "Password must be at least 6 characters long"}), 400
 
-    inserted = users_collection.insert_one(user_doc)
-    qr_base64 = generate_user_qr(custom_id)
+        password_hash = generate_password_hash(password)
+        custom_id = f"FMB_USER_{uuid.uuid4().hex[:8]}"
 
-    users_collection.update_one(
-        {"_id": inserted.inserted_id},
-        {"$set": {"qr_code": qr_base64}}
-    )
+        user_doc = {
+            "email": email,
+            "full_name": full_name,
+            "password_hash": password_hash,
+            "phone": data.get("phone"),
+            "alternate_email": data.get("alternate_email"),
+            "student_id": data.get("student_id"),
+            "department": data.get("department"),
+            "organization": data.get("organization"),
+            "address": data.get("address"),
+            "profile_image": data.get("profile_image"),
+            "custom_id": custom_id,
+            "email_verified": True,  # Mark email as verified since OTP was completed
+            "privacy": {
+                "qr_code_visibility": True,
+                "profile_visibility": "only_known_users",
+                "two_factor_auth": False
+            },
+            "notifications": {
+                "push_notifications": True,
+                "found_item_alerts": True,
+                "message_notifications": True,
+                "scan_notifications": False,
+                "sound_vibration": True
+            },
+            "preferences": {
+                "theme": "system_default",
+                "language": "english",
+                "auto_login": True
+            },
+            "created_at": datetime.now(timezone.utc),
+            "updated_at": datetime.now(timezone.utc)
+        }
 
-    access_token = create_access_token(identity=email)
-    return jsonify({
-        "msg": "Signup successful",
-        "token": access_token,
-        "qr_code": qr_base64,
-        "custom_id": custom_id
-    }), 201
+        inserted = users_collection.insert_one(user_doc)
+        qr_base64 = generate_user_qr(custom_id)
+
+        users_collection.update_one(
+            {"_id": inserted.inserted_id},
+            {"$set": {"qr_code": qr_base64}}
+        )
+
+        # Clean up OTP storage after successful signup
+        if email in otp_storage:
+            del otp_storage[email]
+
+        access_token = create_access_token(identity=email)
+        
+        return jsonify({
+            "msg": "Signup successful",
+            "token": access_token,
+            "qr_code": qr_base64,
+            "custom_id": custom_id,
+            "user": {
+                "email": email,
+                "full_name": full_name,
+                "custom_id": custom_id,
+                "department": data.get("department", ""),
+                "email_verified": True
+            }
+        }), 201
+
+    except Exception as e:
+        print(f"Error during signup: {e}")
+        return jsonify({"msg": "Internal server error", "error": str(e)}), 500
+    
+# -------------------------------
+# OTP Storage
+# -------------------------------
+otp_storage = {}  # Temporary storage for OTPs
+
+# -------------------------------
+# Email configuration
+# -------------------------------
+SMTP_CONFIG = {
+    'server': os.getenv('SMTP_SERVER', 'smtp.gmail.com'),
+    'port': int(os.getenv('SMTP_PORT', 587)),
+    'username': os.getenv('SMTP_USERNAME', 'testacc200flask@gmail.com'),
+    'password': os.getenv('SMTP_PASSWORD', 'igfntlfnskzcazkj')  # Use App Password for Gmail
+}
+
+def send_otp_email(email, otp):
+    """Send OTP to user's email"""
+    try:
+        subject = "Your Find My Belongings Verification Code"
+        body = f"""
+Hello,
+
+Your verification code for Find My Belongings is: {otp}
+
+This code will expire in 10 minutes.
+
+If you didn't request this code, please ignore this email.
+
+Best regards,
+Find My Belongings Team
+"""
+        msg = MIMEText(body)
+        msg['Subject'] = subject
+        msg['From'] = SMTP_CONFIG['username']
+        msg['To'] = email
+
+        # STARTTLS connection
+        with smtplib.SMTP(SMTP_CONFIG['server'], SMTP_CONFIG['port']) as server:
+            server.starttls()
+            server.login(SMTP_CONFIG['username'], SMTP_CONFIG['password'])
+            server.send_message(msg)
+        
+        return True
+    except smtplib.SMTPAuthenticationError as e:
+        print(f"SMTP Authentication failed: {e}")
+        return False
+    except Exception as e:
+        print(f"Error sending email: {e}")
+        return False
+
+# -------------------------------
+# Send OTP
+# -------------------------------
+@app.route('/auth/send-otp', methods=['POST'])
+def send_otp():
+    try:
+        data = request.get_json()
+        email = data.get('email')
+
+        if not email:
+            return jsonify({"msg": "Email is required"}), 400
+
+        if users_collection.find_one({"email": email}):
+            return jsonify({"msg": "Email already registered"}), 400
+
+        otp = str(random.randint(100000, 999999))
+        expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
+
+        otp_storage[email] = {
+            'otp': otp,
+            'expires_at': expires_at,
+            'attempts': 0
+        }
+
+        if send_otp_email(email, otp):
+            return jsonify({"msg": "OTP sent successfully", "expires_in": 600}), 200
+        else:
+            return jsonify({"msg": "Failed to send OTP"}), 500
+
+    except Exception as e:
+        print(f"Error sending OTP: {e}")
+        return jsonify({"msg": "Internal server error"}), 500
+
+# -------------------------------
+# Verify OTP
+# -------------------------------
+@app.route('/auth/verify-otp', methods=['POST'])
+def verify_otp():
+    try:
+        data = request.get_json()
+        email = data.get('email')
+        otp = data.get('otp')
+
+        if not email or not otp:
+            return jsonify({"msg": "Email and OTP are required"}), 400
+
+        if email not in otp_storage:
+            return jsonify({"msg": "OTP not found or expired"}), 400
+
+        otp_data = otp_storage[email]
+
+        if datetime.now(timezone.utc) > otp_data['expires_at']:
+            del otp_storage[email]
+            return jsonify({"msg": "OTP has expired"}), 400
+
+        if otp_data['attempts'] >= 3:
+            del otp_storage[email]
+            return jsonify({"msg": "Too many failed attempts"}), 400
+
+        if otp_data['otp'] == otp:
+            otp_storage[email]['verified'] = True
+            return jsonify({"msg": "Email verified successfully", "verified": True}), 200
+        else:
+            otp_storage[email]['attempts'] += 1
+            remaining_attempts = 3 - otp_storage[email]['attempts']
+            return jsonify({"msg": f"Invalid OTP. {remaining_attempts} attempts remaining", "verified": False}), 400
+
+    except Exception as e:
+        print(f"Error verifying OTP: {e}")
+        return jsonify({"msg": "Internal server error"}), 500
+
+# -------------------------------
+# Resend OTP
+# -------------------------------
+@app.route('/auth/resend-otp', methods=['POST'])
+def resend_otp():
+    try:
+        data = request.get_json()
+        email = data.get('email')
+
+        if not email:
+            return jsonify({"msg": "Email is required"}), 400
+
+        otp = str(random.randint(100000, 999999))
+        expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
+
+        otp_storage[email] = {
+            'otp': otp,
+            'expires_at': expires_at,
+            'attempts': 0
+        }
+
+        if send_otp_email(email, otp):
+            return jsonify({"msg": "OTP resent successfully", "expires_in": 600}), 200
+        else:
+            return jsonify({"msg": "Failed to resend OTP"}), 500
+
+    except Exception as e:
+        print(f"Error resending OTP: {e}")
+        return jsonify({"msg": "Internal server error"}), 500
 
 # -------------------------------
 # User Login
@@ -163,11 +343,17 @@ def login():
     user_id = user.get('custom_id', None)
     full_name = user.get('full_name', email.split('@')[0])
     department = user.get('department', 'General')
+    student_id = user.get('student_id', None)
+    phone = user.get('phone', None)
+    address = user.get('address', None)
 
     print("User found:", {
         "userId": user_id,
         "full_name": full_name,
         "department": department,
+        "student_id": student_id,
+        "phone": phone,
+        "address": address,
         "qr_code": qr_base64
     })
 
@@ -176,7 +362,10 @@ def login():
         "qr_code": qr_base64,
         "userId": user_id,
         "full_name": full_name,
-        "department": department
+        "department": department,
+        "student_id": student_id,
+        "phone": phone,
+        "address": address
     }), 200
 
 # -------------------------------
@@ -964,6 +1153,218 @@ def health_check():
         "timestamp": datetime.utcnow().isoformat(),
         "service": "Flask Auth API"
     }), 200
+
+# -------------------------------
+# Lost Items Endpoints
+# -------------------------------
+@app.route('/lost_items/report', methods=['POST'])
+@jwt_required()
+def report_lost_item():
+    try:
+        current_user_email = get_jwt_identity()
+        data = request.get_json()
+        
+        user = users_collection.find_one({"email": current_user_email})
+        if not user:
+            return jsonify({"msg": "User not found"}), 404
+
+        # Required fields
+        required_fields = ['item_name', 'color_features', 'location', 'circumstances']
+        for field in required_fields:
+            if field not in data or not data[field]:
+                return jsonify({"msg": f"Missing required field: {field}"}), 400
+
+        # Generate unique report ID
+        report_id = f"LOST_{uuid.uuid4().hex[:8]}"
+        
+        # Parse date and time
+        loss_datetime = None
+        if data.get('loss_date_time'):
+            try:
+                # Parse format: "DD/MM/YYYY HH:MM AM/PM"
+                loss_datetime = datetime.strptime(data['loss_date_time'], '%d/%m/%Y %I:%M %p')
+            except ValueError:
+                return jsonify({"msg": "Invalid date time format. Use DD/MM/YYYY HH:MM AM/PM"}), 400
+
+        lost_item_doc = {
+            "report_id": report_id,
+            "user_id": user["custom_id"],
+            "user_email": user["email"],
+            "user_name": user.get("full_name", "Unknown"),
+            "user_phone": user.get("phone", ""),
+            "user_department": user.get("department", "Unknown"),
+            "user_address": user.get("address", ""),
+            
+            # Item details
+            "item_name": data['item_name'],
+            "brand_model": data.get('brand_model', ''),
+            "color_features": data['color_features'],
+            "serial_number": data.get('serial_number', ''),
+            "approximate_value": data.get('approximate_value', ''),
+            
+            # Loss details
+            "loss_date_time": loss_datetime or datetime.utcnow(),
+            "location": data['location'],
+            "circumstances": data['circumstances'],
+            "last_seen": data.get('last_seen', ''),
+            
+            # Additional information
+            "identifiable_marks": data.get('identifiable_marks', ''),
+            "witnesses": data.get('witnesses', ''),
+            "previous_reports": data.get('previous_reports', ''),
+            "attached_photos": data.get('attached_photos', []),
+            
+            # Status and metadata
+            "status": "reported",  # reported, investigating, found, closed
+            "declaration_accepted": data.get('declaration_accepted', False),
+            "created_at": datetime.utcnow(),
+            "updated_at": datetime.utcnow()
+        }
+
+        result = lost_items_collection.insert_one(lost_item_doc)
+
+        # Emit socket event for real-time updates
+        socketio.emit('new_lost_item_report', {
+            'report_id': report_id,
+            'user_name': lost_item_doc['user_name'],
+            'item_name': lost_item_doc['item_name'],
+            'location': lost_item_doc['location'],
+            'timestamp': datetime.utcnow().isoformat()
+        })
+
+        return jsonify({
+            "msg": "Lost item report submitted successfully",
+            "report_id": report_id,
+            "status": "reported"
+        }), 201
+
+    except Exception as e:
+        print(f"Error reporting lost item: {e}")
+        return jsonify({"msg": "Internal server error", "error": str(e)}), 500
+
+@app.route('/lost_items/my_reports', methods=['GET'])
+@jwt_required()
+def get_my_lost_reports():
+    try:
+        current_user_email = get_jwt_identity()
+        user = users_collection.find_one({"email": current_user_email})
+        if not user:
+            return jsonify({"msg": "User not found"}), 404
+
+        user_id = user["custom_id"]
+        
+        reports = list(lost_items_collection.find(
+            {"user_id": user_id},
+            {"_id": 0}
+        ).sort("created_at", -1))
+
+        # Convert datetime objects to strings
+        for report in reports:
+            for key, value in report.items():
+                if isinstance(value, datetime):
+                    report[key] = value.isoformat()
+
+        return jsonify({"reports": reports}), 200
+
+    except Exception as e:
+        print(f"Error fetching lost reports: {e}")
+        return jsonify({"msg": "Internal server error", "error": str(e)}), 500
+
+@app.route('/lost_items/<report_id>', methods=['GET'])
+@jwt_required()
+def get_lost_item_report(report_id):
+    try:
+        report = lost_items_collection.find_one(
+            {"report_id": report_id},
+            {"_id": 0}
+        )
+        
+        if not report:
+            return jsonify({"msg": "Report not found"}), 404
+
+        # Convert datetime objects to strings
+        for key, value in report.items():
+            if isinstance(value, datetime):
+                report[key] = value.isoformat()
+
+        return jsonify(report), 200
+
+    except Exception as e:
+        print(f"Error fetching lost item report: {e}")
+        return jsonify({"msg": "Internal server error", "error": str(e)}), 500
+
+@app.route('/lost_items/<report_id>/status', methods=['PUT'])
+@jwt_required()
+def update_lost_item_status(report_id):
+    try:
+        current_user_email = get_jwt_identity()
+        data = request.get_json()
+        
+        new_status = data.get('status')
+        valid_statuses = ['reported', 'investigating', 'found', 'closed']
+        
+        if new_status not in valid_statuses:
+            return jsonify({"msg": f"Invalid status. Must be one of: {valid_statuses}"}), 400
+
+        report = lost_items_collection.find_one({"report_id": report_id})
+        if not report:
+            return jsonify({"msg": "Report not found"}), 404
+
+        # Check if user owns this report
+        user = users_collection.find_one({"email": current_user_email})
+        if user["custom_id"] != report['user_id']:
+            return jsonify({"msg": "Not authorized to update this report"}), 403
+
+        lost_items_collection.update_one(
+            {"report_id": report_id},
+            {
+                "$set": {
+                    "status": new_status,
+                    "updated_at": datetime.utcnow()
+                }
+            }
+        )
+
+        return jsonify({
+            "msg": f"Status updated to {new_status}",
+            "report_id": report_id,
+            "new_status": new_status
+        }), 200
+
+    except Exception as e:
+        print(f"Error updating lost item status: {e}")
+        return jsonify({"msg": "Internal server error", "error": str(e)}), 500
+@app.route('/lost_items/<report_id>', methods=['DELETE'])
+@jwt_required()
+def delete_lost_item(report_id):
+    try:
+        current_user_email = get_jwt_identity()
+        user = users_collection.find_one({"email": current_user_email})
+        if not user:
+            return jsonify({"msg": "User not found"}), 404
+
+        # Check if user owns this report
+        report = lost_items_collection.find_one({"report_id": report_id})
+        if not report:
+            return jsonify({"msg": "Report not found"}), 404
+
+        if user["custom_id"] != report['user_id']:
+            return jsonify({"msg": "Not authorized to delete this report"}), 403
+
+        # Delete the report
+        result = lost_items_collection.delete_one({"report_id": report_id})
+
+        if result.deleted_count > 0:
+            return jsonify({
+                "msg": "Lost item report deleted successfully",
+                "report_id": report_id
+            }), 200
+        else:
+            return jsonify({"msg": "Failed to delete report"}), 500
+
+    except Exception as e:
+        print(f"Error deleting lost item: {e}")
+        return jsonify({"msg": "Internal server error", "error": str(e)}), 500
 
 if __name__ == '__main__':
     print("Starting Flask-SocketIO server with eventlet WSGI...")

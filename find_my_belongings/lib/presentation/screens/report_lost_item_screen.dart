@@ -1,8 +1,9 @@
 // lib/presentation/screens/report_lost_item_screen.dart
 import 'package:flutter/material.dart';
-import '../../core/logger.dart';
 import 'package:flutter/services.dart';
-
+import 'package:shared_preferences/shared_preferences.dart';
+import '../../core/logger.dart';
+import '../../data/services/lost_items_api.dart';
 
 class ReportLostItemScreen extends StatefulWidget {
   const ReportLostItemScreen({super.key});
@@ -13,15 +14,11 @@ class ReportLostItemScreen extends StatefulWidget {
 
 class _ReportLostItemScreenState extends State<ReportLostItemScreen> {
   final _formKey = GlobalKey<FormState>();
+  final LostItemsApi _lostItemsApi = LostItemsApi();
   
-  // Pre-filled user data (from database)
-  final Map<String, dynamic> _userData = {
-    'fullName': 'Shivam Kumar',
-    'contactNumber': '+91 98765 43210',
-    'email': 'shivam@college.edu',
-    'studentId': 'CSE2025-123',
-    'address': 'Hostel Block A, Room 205, Campus',
-  };
+  // User data from SharedPreferences
+  Map<String, dynamic> _userData = {};
+  bool _isLoadingUserData = true;
 
   // Item details form controllers
   final TextEditingController _itemNameController = TextEditingController();
@@ -45,24 +42,48 @@ class _ReportLostItemScreenState extends State<ReportLostItemScreen> {
   List<String> _attachedPhotos = [];
   DateTime? _selectedDate;
   TimeOfDay? _selectedTime;
+  bool _isSubmitting = false;
 
-@override
-void initState() {
-  super.initState();
-  // Set current date and time as default
-  final now = DateTime.now();
-  _selectedDate = now;
-  _selectedTime = TimeOfDay.fromDateTime(now);
-  // Don't call _updateDateTimeField() here!
-}
+  @override
+  void initState() {
+    super.initState();
+    _loadUserData();
+    // Set current date and time as default
+    final now = DateTime.now();
+    _selectedDate = now;
+    _selectedTime = TimeOfDay.fromDateTime(now);
+  }
 
-@override
-void didChangeDependencies() {
-  super.didChangeDependencies();
-  // ✅ Safe to use context here
-  _updateDateTimeField();
-}
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _updateDateTimeField();
+  }
 
+  Future<void> _loadUserData() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      
+      setState(() {
+        _userData = {
+          'fullName': prefs.getString('userName') ?? 'Unknown User',
+          'contactNumber': prefs.getString('userPhone') ?? 'Not provided',
+          'email': prefs.getString('userEmail') ?? 'Unknown',
+          'studentId': prefs.getString('studentId') ?? 'Not provided',
+          'address': prefs.getString('userAddress') ?? 'Not provided',
+          'department': prefs.getString('userDepartment') ?? 'General',
+        };
+        _isLoadingUserData = false;
+      });
+      
+      print('✅ Loaded user data: $_userData');
+    } catch (e) {
+      print('❌ Error loading user data: $e');
+      setState(() {
+        _isLoadingUserData = false;
+      });
+    }
+  }
 
   void _updateDateTimeField() {
     if (_selectedDate != null && _selectedTime != null) {
@@ -120,21 +141,74 @@ void didChangeDependencies() {
     });
   }
 
-  void _submitReport() {
+  void _submitReport() async {
     if (_formKey.currentState!.validate() && _declarationAccepted) {
-      AppLogger.i('Lost item report submitted', tag: 'ReportLostItem');
+      if (_isSubmitting) return; // Prevent multiple submissions
       
-      // TODO: Submit to backend
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text('Lost item report submitted successfully!'),
-          backgroundColor: Colors.green,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        ),
-      );
-      
-      Navigator.pop(context);
+      setState(() {
+        _isSubmitting = true;
+      });
+
+      try {
+        AppLogger.i('Submitting lost item report...', tag: 'ReportLostItem');
+        
+        // Show loading indicator
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Submitting report...'),
+            backgroundColor: Colors.blue,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+
+        // Submit to backend API
+        final result = await _lostItemsApi.reportLostItem(
+          itemName: _itemNameController.text,
+          colorFeatures: _colorFeaturesController.text,
+          location: _locationController.text,
+          circumstances: _circumstancesController.text,
+          brandModel: _brandModelController.text.isEmpty ? null : _brandModelController.text,
+          serialNumber: _serialNumberController.text.isEmpty ? null : _serialNumberController.text,
+          approximateValue: _approximateValueController.text.isEmpty ? null : _approximateValueController.text,
+          lastSeen: _lastSeenController.text.isEmpty ? null : _lastSeenController.text,
+          identifiableMarks: _identifiableMarksController.text.isEmpty ? null : _identifiableMarksController.text,
+          witnesses: _witnessesController.text.isEmpty ? null : _witnessesController.text,
+          previousReports: _previousReportsController.text.isEmpty ? null : _previousReportsController.text,
+          lossDateTime: _dateTimeController.text.isEmpty ? null : _dateTimeController.text,
+          declarationAccepted: _declarationAccepted,
+          attachedPhotos: _attachedPhotos,
+        );
+
+        // Show success message
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Report submitted successfully! ID: ${result['report_id']}'),
+            backgroundColor: Colors.green,
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            duration: const Duration(seconds: 5),
+          ),
+        );
+        
+        // Navigate back
+        Navigator.pop(context);
+        
+      } catch (e) {
+        // Show error message
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to submit report: $e'),
+            backgroundColor: Colors.red,
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 5),
+          ),
+        );
+        AppLogger.e('Error submitting report: $e', tag: 'ReportLostItem');
+      } finally {
+        setState(() {
+          _isSubmitting = false;
+        });
+      }
     } else if (!_declarationAccepted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -232,21 +306,30 @@ void didChangeDependencies() {
                 width: double.infinity,
                 height: 56,
                 child: FilledButton(
-                  onPressed: _submitReport,
+                  onPressed: _isSubmitting ? null : _submitReport,
                   style: FilledButton.styleFrom(
                     backgroundColor: const Color(0xFF2563EB),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
                     ),
                   ),
-                  child: const Text(
-                    'Submit Report',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.white,
-                    ),
-                  ),
+                  child: _isSubmitting
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            valueColor: AlwaysStoppedAnimation(Colors.white),
+                          ),
+                        )
+                      : const Text(
+                          'Submit Report',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
+                        ),
                 ),
               ),
               const SizedBox(height: 40),
@@ -283,6 +366,21 @@ void didChangeDependencies() {
   }
 
   Widget _buildUserInfoCard() {
+    if (_isLoadingUserData) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+        ),
+        child: const Center(
+          child: CircularProgressIndicator(),
+        ),
+      );
+    }
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(20),
@@ -298,7 +396,8 @@ void didChangeDependencies() {
           _buildInfoRow('Contact Number', _userData['contactNumber']),
           _buildInfoRow('Email Address', _userData['email']),
           _buildInfoRow('Student ID', _userData['studentId']),
-          if (_userData['address'] != null)
+          _buildInfoRow('Department', _userData['department']),
+          if (_userData['address'] != null && _userData['address'] != 'Not provided')
             _buildInfoRow('Address', _userData['address']!),
         ],
       ),
@@ -507,11 +606,11 @@ void didChangeDependencies() {
                     decoration: BoxDecoration(
                       color: const Color(0xFFF3F4F6),
                       borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: Colors.grey,
-                      width: 1,
-                      style: BorderStyle.solid, // ✅ valid
-                    ),
+                      border: Border.all(
+                        color: Colors.grey,
+                        width: 1,
+                        style: BorderStyle.solid,
+                      ),
                     ),
                     child: const Column(
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -542,7 +641,7 @@ void didChangeDependencies() {
                           color: const Color(0xFFE5E7EB),
                           borderRadius: BorderRadius.circular(8),
                           image: const DecorationImage(
-                            image: AssetImage('assets/placeholder.jpg'), // Replace with actual image
+                            image: AssetImage('assets/placeholder.jpg'),
                             fit: BoxFit.cover,
                           ),
                         ),

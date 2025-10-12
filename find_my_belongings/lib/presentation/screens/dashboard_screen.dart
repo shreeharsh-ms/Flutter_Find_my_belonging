@@ -5,6 +5,7 @@ import '../../core/utils/qr_download_service.dart';
 import '../../core/theme/dashboard_color.dart';
 import '../widgets/profile_summary_card.dart';
 import '../widgets/lost_items_panel.dart';
+import 'lost_item_details_screen.dart'; 
 import '../widgets/notifications_section.dart';
 import '../widgets/custom_bottom_nav.dart';
 import '../routes/app_routes.dart';
@@ -698,11 +699,17 @@ void _handleDownloadQR() async {
             const SizedBox(height: 20),
             _buildRecentActivity(), // This is our main recent activity section
             const SizedBox(height: 20),
-            LostItemsPanel(
-              lostItems: _lostItems,
-              onReportLost: _handleReportLostItem,
-              onMarkAsFound: _handleMarkAsFound,
-            ),
+LostItemsPanel(
+  onReportLost: _handleReportLostItem,
+  onItemTap: (reportId) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => LostItemDetailsScreen(reportId: reportId),
+      ),
+    );
+  },
+),
             const SizedBox(height: 80),
           ],
         ),
