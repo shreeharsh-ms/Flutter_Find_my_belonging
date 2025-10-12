@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/logger.dart';
+import '../../core/utils/qr_download_service.dart';
 import '../../core/theme/dashboard_color.dart';
 import '../widgets/profile_summary_card.dart';
 import '../widgets/lost_items_panel.dart';
@@ -17,6 +18,8 @@ import 'package:flutter/services.dart';
 import '../../data/services/grabDashBoard.dart';
 import '../../data/services/found_items_service.dart';
 import 'found_item_detail_screen.dart';
+import 'dart:convert';
+
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -215,72 +218,55 @@ class _DashboardScreenState extends State<DashboardScreen> {
     AppLogger.i('Edit profile tapped', tag: 'Dashboard');
   }
 
-  void _handleDownloadQR() {
-    AppLogger.i('Download QR tapped', tag: 'Dashboard');
+// In your dashboard_screen.dart, update the _handleDownloadQR method:
+
+// In your ProfileSummaryCard, update the download functionality:
+
+void _handleDownloadQR() async {
+  AppLogger.i('Download QR tapped', tag: 'Dashboard');
+  
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final customId = prefs.getString('custom_id') ?? 'FMB_USER_UNKNOWN';
+    final qrBase64 = prefs.getString('user_qr');
+    final userName = prefs.getString('userName') ?? 'User';
+    final userEmail = prefs.getString('userEmail') ?? 'N/A';
+    
+    Uint8List? qrBytes;
+    if (qrBase64 != null) {
+      qrBytes = base64Decode(qrBase64);
+    }
+
+    await QRDownloadService.downloadQRCode(
+      qrData: customId,
+      fileName: 'MyQRCode_${customId.split('_').last}',
+      userName: userName,
+      userEmail: userEmail,
+      qrImageBytes: qrBytes,
+    );
+
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: const Text('QR Code downloaded successfully!'),
-        backgroundColor: AppColors.primary,
+        content: const Text('Professional QR Code downloaded successfully!'),
+        backgroundColor: AppColors.success,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      ),
+    );
+  } catch (e) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Failed to download QR code: ${e.toString()}'),
+        backgroundColor: AppColors.error,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       ),
     );
   }
-
+}
   Widget _buildRecentActivity() {
-    if (_foundItemsReports.isEmpty) {
-      return Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: AppColors.cardBackground,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: AppColors.surfaceVariant),
-          boxShadow: [
-            BoxShadow(
-              color: AppColors.shadow,
-              blurRadius: 8,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Recent Activity',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-                color: AppColors.onSurface,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                children: [
-                  Icon(
-                    Icons.inbox_rounded,
-                    size: 48,
-                    color: AppColors.onSurface.withOpacity(0.3),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'No recent activity',
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: AppColors.onSurface.withOpacity(0.5),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
     return Container(
+      width: double.infinity, // Make it full width
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.cardBackground,
@@ -308,36 +294,83 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   color: AppColors.onSurface,
                 ),
               ),
-              Badge(
-                label: Text(_foundItemsReports.length.toString()),
-                backgroundColor: AppColors.primary,
-                textColor: AppColors.onPrimary,
-              ),
+              if (_foundItemsReports.isNotEmpty)
+                Badge(
+                  label: Text(_foundItemsReports.length.toString()),
+                  backgroundColor: AppColors.primary,
+                  textColor: AppColors.onPrimary,
+                ),
             ],
           ),
           const SizedBox(height: 12),
-          Column(
-            children: _foundItemsReports.take(3).map((report) {
-              return _buildFoundItemCard(report);
-            }).toList(),
+          
+          if (_foundItemsReports.isEmpty) 
+            _buildEmptyState()
+          else 
+            _buildActivityList(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyState() {
+    return Container(
+      width: double.infinity, // Full width
+      padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 20),
+      child: Column(
+        children: [
+          Icon(
+            Icons.inbox_rounded,
+            size: 64,
+            color: AppColors.onSurface.withOpacity(0.3),
           ),
-          if (_foundItemsReports.length > 3) ...[
-            const SizedBox(height: 8),
-            Center(
-              child: TextButton(
-                onPressed: _navigateToLostFound,
-                child: Text(
-                  'View All (${_foundItemsReports.length})',
-                  style: TextStyle(
-                    color: AppColors.primary,
-                    fontWeight: FontWeight.w600,
-                  ),
+          const SizedBox(height: 16),
+          Text(
+            'No Recent Activity',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: AppColors.onSurface.withOpacity(0.7),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'When someone finds your lost items, they will appear here',
+            style: TextStyle(
+              fontSize: 14,
+              color: AppColors.onSurface.withOpacity(0.5),
+            ),
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildActivityList() {
+    return Column(
+      children: [
+        Column(
+          children: _foundItemsReports.take(3).map((report) {
+            return _buildFoundItemCard(report);
+          }).toList(),
+        ),
+        if (_foundItemsReports.length > 3) ...[
+          const SizedBox(height: 12),
+          Center(
+            child: TextButton(
+              onPressed: _navigateToLostFound,
+              child: Text(
+                'View All (${_foundItemsReports.length})',
+                style: TextStyle(
+                  color: AppColors.primary,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ),
-          ],
+          ),
         ],
-      ),
+      ],
     );
   }
 
@@ -376,6 +409,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           onTap: () => _handleFoundItemTap(report),
           borderRadius: BorderRadius.circular(12),
           child: Container(
+            width: double.infinity, // Full width
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               border: Border.all(color: AppColors.surfaceVariant),
@@ -476,6 +510,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Widget _buildQuickActions() {
     return Container(
+      width: double.infinity, // Full width
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.cardBackground,
@@ -661,17 +696,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
             const SizedBox(height: 20),
             _buildQuickActions(),
             const SizedBox(height: 20),
-            _buildRecentActivity(),
+            _buildRecentActivity(), // This is our main recent activity section
             const SizedBox(height: 20),
             LostItemsPanel(
               lostItems: _lostItems,
               onReportLost: _handleReportLostItem,
               onMarkAsFound: _handleMarkAsFound,
-            ),
-            const SizedBox(height: 20),
-            NotificationsSection(
-              notifications: _notifications,
-              onNotificationTap: _handleNotificationTap,
             ),
             const SizedBox(height: 80),
           ],

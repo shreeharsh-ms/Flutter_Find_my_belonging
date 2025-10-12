@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/logger.dart';
 import 'chat_screen.dart';
 import '../../data/services/messages_api.dart';
+import '../widgets/custom_bottom_nav.dart';
 
 class MessagesScreen extends StatefulWidget {
   const MessagesScreen({super.key});
@@ -18,6 +19,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
   String? _currentUserId;
   String? _currentUserName;
   String? _currentUserEmail;
+  int _currentNavIndex = 2; // Messages is at index 2
 
   @override
   void initState() {
@@ -183,6 +185,48 @@ class _MessagesScreenState extends State<MessagesScreen> {
     );
   }
 
+void _onNavItemTapped(int index) {
+  if (index == _currentNavIndex) return; // Already on current screen
+  
+  switch (index) {
+    case 0: // Dashboard
+      Navigator.pushNamedAndRemoveUntil(
+        context, 
+        '/dashboard', 
+        (route) => false
+      );
+      break;
+    case 1: // Lost & Found
+      Navigator.pushNamedAndRemoveUntil(
+        context, 
+        '/lost-found', 
+        (route) => false
+      );
+      break;
+    case 2: // Messages - already here, so do nothing
+      break;
+    case 3: // Settings
+      Navigator.pushNamedAndRemoveUntil(
+        context, 
+        '/settings', 
+        (route) => false
+      );
+      break;
+  }
+
+  setState(() {
+    _currentNavIndex = index; // Update the tracker
+  });
+}
+
+  void _goToHome() {
+    Navigator.pushNamedAndRemoveUntil(
+      context, 
+      '/dashboard', 
+      (route) => false
+    );
+  }
+
   Future<void> _refreshChats() async {
     setState(() => _isLoading = true);
     await _loadUserDataAndChats();
@@ -192,6 +236,11 @@ class _MessagesScreenState extends State<MessagesScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_rounded),
+          onPressed: _goToHome, // Now goes to home page instead of just back
+          tooltip: 'Back to Home',
+        ),
         title: const Text('Messages'),
         actions: [
           IconButton(
@@ -201,106 +250,119 @@ class _MessagesScreenState extends State<MessagesScreen> {
           ),
         ],
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : _conversations.isEmpty
-              ? Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        Icons.chat_bubble_outline_rounded,
-                        size: 64,
-                        color: Colors.grey,
-                      ),
-                      const SizedBox(height: 16),
-                      Text(
-                        'No conversations yet',
-                        style: TextStyle(
-                          fontSize: 18,
-                          color: Colors.grey,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Start a conversation by scanning a QR code',
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: Colors.grey,
-                        ),
-                        textAlign: TextAlign.center,
-                      ),
-                    ],
-                  ),
-                )
-              : RefreshIndicator(
-                  onRefresh: _refreshChats,
-                  child: ListView.builder(
-                    padding: const EdgeInsets.all(16),
-                    itemCount: _conversations.length,
-                    itemBuilder: (context, index) {
-                      final conversation = _conversations[index];
-                      return Card(
-                        margin: const EdgeInsets.only(bottom: 12),
-                        elevation: 2,
-                        child: ListTile(
-                          leading: CircleAvatar(
-                            backgroundColor: Theme.of(context).colorScheme.primary,
-                            child: Text(
-                              conversation['userName'][0],
-                              style: const TextStyle(color: Colors.white),
+      body: Column(
+        children: [
+          // Main content area
+          Expanded(
+            child: _isLoading
+                ? const Center(child: CircularProgressIndicator())
+                : _conversations.isEmpty
+                    ? Center(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.chat_bubble_outline_rounded,
+                              size: 64,
+                              color: Colors.grey,
                             ),
-                          ),
-                          title: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  conversation['userName'],
-                                  style: const TextStyle(fontWeight: FontWeight.w600),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
+                            const SizedBox(height: 16),
+                            Text(
+                              'No conversations yet',
+                              style: TextStyle(
+                                fontSize: 18,
+                                color: Colors.grey,
                               ),
-                              if (conversation['unread']) ...[
-                                const SizedBox(width: 8),
-                                Container(
-                                  width: 8,
-                                  height: 8,
-                                  decoration: const BoxDecoration(
-                                    color: Colors.blue,
-                                    shape: BoxShape.circle,
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              'Start a conversation by scanning a QR code',
+                              style: TextStyle(
+                                fontSize: 14,
+                                color: Colors.grey,
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                          ],
+                        ),
+                      )
+                    : RefreshIndicator(
+                        onRefresh: _refreshChats,
+                        child: ListView.builder(
+                          padding: const EdgeInsets.all(16),
+                          itemCount: _conversations.length,
+                          itemBuilder: (context, index) {
+                            final conversation = _conversations[index];
+                            return Card(
+                              margin: const EdgeInsets.only(bottom: 12),
+                              elevation: 2,
+                              child: ListTile(
+                                leading: CircleAvatar(
+                                  backgroundColor: Theme.of(context).colorScheme.primary,
+                                  child: Text(
+                                    conversation['userName'][0],
+                                    style: const TextStyle(color: Colors.white),
                                   ),
                                 ),
-                              ],
-                            ],
-                          ),
-                          subtitle: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                conversation['lastMessage'],
-                                overflow: TextOverflow.ellipsis,
-                                maxLines: 1,
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                conversation['itemName'],
-                                style: TextStyle(
-                                  color: Theme.of(context).colorScheme.primary,
-                                  fontSize: 12,
+                                title: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        conversation['userName'],
+                                        style: const TextStyle(fontWeight: FontWeight.w600),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    if (conversation['unread']) ...[
+                                      const SizedBox(width: 8),
+                                      Container(
+                                        width: 8,
+                                        height: 8,
+                                        decoration: const BoxDecoration(
+                                          color: Colors.blue,
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
                                 ),
+                                subtitle: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      conversation['lastMessage'],
+                                      overflow: TextOverflow.ellipsis,
+                                      maxLines: 1,
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      conversation['itemName'],
+                                      style: TextStyle(
+                                        color: Theme.of(context).colorScheme.primary,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                trailing: Text(
+                                  conversation['time'],
+                                  style: const TextStyle(fontSize: 12, color: Colors.grey),
+                                ),
+                                onTap: () => _handleConversationTap(conversation),
                               ),
-                            ],
-                          ),
-                          trailing: Text(
-                            conversation['time'],
-                            style: const TextStyle(fontSize: 12, color: Colors.grey),
-                          ),
-                          onTap: () => _handleConversationTap(conversation),
+                            );
+                          },
                         ),
-                      );
-                    },
-                  ),
-                ),
+                      ),
+          ),
+          
+          // Bottom Navigation - placed at the bottom, not overlapping content
+          CustomBottomNav(
+            currentIndex: _currentNavIndex,
+            onTap: _onNavItemTapped,
+          ),
+        ],
+      ),
     );
   }
 }

@@ -1,4 +1,3 @@
-// lib/presentation/widgets/notifications_section.dart
 import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
 
@@ -32,28 +31,17 @@ class NotificationsSection extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Header
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                'Recent Activity',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.onSurface,
-                ),
-              ),
-              Badge(
-                label: Text(
-                  notifications.where((n) => !n['read']).length.toString(),
-                  style: const TextStyle(fontSize: 11),
-                ),
-                backgroundColor: AppColors.primary,
-              ),
-            ],
+          // Header - CHANGED FROM "Recent Activity" to "Notifications"
+          const Text(
+            'Notifications',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: AppColors.onSurface,
+            ),
           ),
           const SizedBox(height: 12),
+          
           // Notifications List
           if (notifications.isEmpty)
             Container(
@@ -67,7 +55,7 @@ class NotificationsSection extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   const Text(
-                    'No recent activity',
+                    'No notifications',
                     style: TextStyle(
                       fontSize: 14,
                       color: AppColors.onSurfaceVariant,

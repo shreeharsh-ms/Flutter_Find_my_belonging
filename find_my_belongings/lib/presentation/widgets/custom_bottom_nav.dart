@@ -45,9 +45,9 @@ class CustomBottomNav extends StatelessWidget {
           ),
           items: const [
             BottomNavigationBarItem(
-              icon: Icon(Icons.home_rounded),
-              activeIcon: Icon(Icons.home_filled),
-              label: 'Home',
+              icon: Icon(Icons.dashboard_rounded), // Changed from home to dashboard
+              activeIcon: Icon(Icons.dashboard_rounded),
+              label: 'Dashboard', // Changed label to Dashboard
             ),
             BottomNavigationBarItem(
               icon: Icon(Icons.search_rounded),

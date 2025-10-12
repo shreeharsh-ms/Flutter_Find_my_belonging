@@ -199,23 +199,31 @@ Navigator.push(
     );
   }
 
+  int _currentNavIndex = 1; // <-- Assuming Lost & Found is index 1
+
   void _onNavItemTapped(int index) {
-    setState(() => _currentIndex = index);
-    // Handle navigation to different screens
+    if (index == _currentNavIndex) return; // Already on current screen
+    
     switch (index) {
-      case 0: // Home
-        Navigator.pushReplacementNamed(context, '/home');
+      case 0:
+        Navigator.pushNamedAndRemoveUntil(context, '/dashboard', (route) => false);
         break;
-      case 1: // Lost & Found (current)
+      case 1:
+        // Already here - do nothing
         break;
-      case 2: // Messages
-        Navigator.pushReplacementNamed(context, '/messages');
+      case 2:
+        Navigator.pushNamedAndRemoveUntil(context, '/messages', (route) => false);
         break;
-      case 3: // Settings
-        Navigator.pushReplacementNamed(context, '/settings');
+      case 3:
+        Navigator.pushNamedAndRemoveUntil(context, '/settings', (route) => false);
         break;
     }
+
+    setState(() {
+      _currentNavIndex = index; // <-- Update it AFTER navigation
+    });
   }
+
 
   @override
   Widget build(BuildContext context) {
